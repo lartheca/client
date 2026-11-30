@@ -75,5 +75,7 @@ class LarthecaApi {
         DioExceptionType.connectionError || DioExceptionType.unknown =>
           'Cannot reach the server. Check the address and your network.',
         DioExceptionType.cancel => 'Cancelled.',
+        // transformTimeout and any type added by later Dio versions.
+        _ => 'The server did not answer correctly.',
       };
 }
