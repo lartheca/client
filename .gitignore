@@ -1,0 +1,25 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.iml
+.idea/
+.vscode/
+
+# Platform build output
+/android/.gradle/
+/android/app/release/
+/ios/Pods/
+/ios/.symlinks/
+/macos/Pods/
+**/xcuserdata/
+**/DerivedData/
+
+# Generated API client (regenerated from the server contract)
+/lib/generated/
+
+.DS_Store
+.env
