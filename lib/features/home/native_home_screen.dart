@@ -74,6 +74,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
   final _globalSearch = TextEditingController();
+  String _lastSearchQuery = '';
   bool _showScrollTop = false;
   bool _authorized = false;
   bool _loading = true;
@@ -97,6 +98,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void initState() {
     super.initState();
     _streamScroll.addListener(_onStreamScroll);
+    _globalSearch.addListener(_onSearchChanged);
     _loadDevices();
     _loadAppearance();
     _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
@@ -106,6 +108,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void dispose() {
     _appearanceTimer?.cancel();
     _streamScroll.dispose();
+    _globalSearch.removeListener(_onSearchChanged);
     _globalSearch.dispose();
     super.dispose();
   }
@@ -271,6 +274,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  void _onSearchChanged() {
+    final query = _globalSearch.text.trim();
+    if (query == _lastSearchQuery) return;
+    if (_lastSearchQuery.isEmpty != query.isEmpty && _streamScroll.hasClients) {
+      _streamScroll.jumpTo(0);
+    }
+    _lastSearchQuery = query;
+  }
+
   void _selectUniverse(int index) {
     if (_globalSearch.text.isNotEmpty) _globalSearch.clear();
     if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
@@ -318,16 +330,75 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             ]),
             const SizedBox(height: 16),
           ],
-          DiscoveryPanel(
-            key: ValueKey('discovery-$_universe-${_appearance.string('default_language', 'en')}'),
-            transport: widget.transport,
-            session: widget.session,
-            unlock: widget.unlock,
-            kind: _universe == 2 ? 'series' : 'movie',
-            language: _appearance.string('default_language', 'en'),
-            scrollController: _streamScroll,
-            searchController: _globalSearch,
-            showHero: _universe == 0 && _appearance.flag('show_hero', true),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _globalSearch,
+            builder: (context, value, _) {
+              final query = value.text.trim();
+              final searching = query.isNotEmpty;
+              final language = _appearance.string('default_language', 'en');
+              // Only use the existing movie and series discovery capabilities.
+              // Never infer access to other media or private libraries.
+              if (searching || _universe == 0) {
+                final mode = searching ? 'search' : 'home';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (searching) ...[
+                      Text(_accountLabel('Search results', 'Résultats de recherche'),
+                        style: theme.textTheme.headlineSmall),
+                      const SizedBox(height: MediaDesign.space3),
+                      Text(_accountLabel('Movies and series', 'Films et séries'),
+                        style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: MediaDesign.space6),
+                    ],
+                    DiscoveryPanel(
+                      key: ValueKey('$mode-movie-$language'),
+                      transport: widget.transport,
+                      session: widget.session,
+                      unlock: widget.unlock,
+                      kind: 'movie',
+                      language: language,
+                      searchController: _globalSearch,
+                      showHero: !searching && _appearance.flag('show_hero', true),
+                      homeShelf: !searching,
+                      groupedSearch: searching,
+                      sectionTitle: searching
+                        ? _accountLabel('Movies', 'Films')
+                        : _accountLabel('Popular movies', 'Films populaires'),
+                      onViewAll: searching ? null : () => _selectUniverse(1),
+                      showAttribution: false,
+                    ),
+                    const SizedBox(height: MediaDesign.space6),
+                    DiscoveryPanel(
+                      key: ValueKey('$mode-series-$language'),
+                      transport: widget.transport,
+                      session: widget.session,
+                      unlock: widget.unlock,
+                      kind: 'series',
+                      language: language,
+                      searchController: _globalSearch,
+                      homeShelf: !searching,
+                      groupedSearch: searching,
+                      sectionTitle: searching
+                        ? _accountLabel('Series', 'Séries')
+                        : _accountLabel('Popular series', 'Séries populaires'),
+                      onViewAll: searching ? null : () => _selectUniverse(2),
+                    ),
+                  ],
+                );
+              }
+              return DiscoveryPanel(
+                key: ValueKey('discovery-$_universe-$language'),
+                transport: widget.transport,
+                session: widget.session,
+                unlock: widget.unlock,
+                kind: _universe == 2 ? 'series' : 'movie',
+                language: language,
+                scrollController: _streamScroll,
+                searchController: _globalSearch,
+                sectionTitle: _universeLabel(_universe),
+              );
+            },
           ),
         ],
       ),
@@ -1185,7 +1256,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
                           hintText: _appearance.string('default_language', 'en') == 'fr'
-                            ? 'Rechercher un titre…' : 'Search titles…',
+                            ? 'Rechercher films et séries…' : 'Search movies and series…',
                           prefixIcon: const Icon(Icons.search, size: 20),
                           counterText: '',
                           suffixIcon: ValueListenableBuilder<TextEditingValue>(
