@@ -14,14 +14,14 @@ class ThemeStudio extends StatefulWidget {
     required this.transport,
     required this.session,
     required this.unlock,
-    this.onPublished,
+    required this.onPublished,
   });
 
   final ServerAppearance initial;
   final NativeTransport transport;
   final String session;
   final String unlock;
-  final ValueChanged<ServerAppearance>? onPublished;
+  final ValueChanged<ServerAppearance> onPublished;
 
   @override
   State<ThemeStudio> createState() => _ThemeStudioState();
@@ -156,16 +156,12 @@ class _ThemeStudioState extends State<ThemeStudio> {
       if (!mounted) return;
       final published = ServerAppearance.parse(result['body']);
       if (result['status'] == 200 && published != null) {
-        if (widget.onPublished != null) {
-          setState(() {
-            _draft = Map.of(published.values);
-            _generation++;
-            _message = 'Appearance saved.';
-          });
-          widget.onPublished!(published);
-        } else {
-          Navigator.of(context).pop(published);
-        }
+        setState(() {
+          _draft = Map.of(published.values);
+          _generation++;
+          _message = 'Appearance saved.';
+        });
+        widget.onPublished(published);
         return;
       }
       setState(() => _message = switch (result['status']) {
@@ -515,73 +511,5 @@ class _ThemeStudioState extends State<ThemeStudio> {
   );
 
   @override
-  Widget build(BuildContext context) {
-    if (widget.onPublished != null) return _embedded(context);
-    return PopScope(
-    canPop: !_blocked,
-    child: Scaffold(
-      appBar: AppBar(title: const Text('Theme Studio')),
-      body: LayoutBuilder(builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 1000;
-        final menu = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (var i = 0; i < _sections.length; i++)
-            ListTile(
-              selected: _section == i,
-              leading: Icon([Icons.auto_awesome, Icons.image_outlined, Icons.text_fields,
-                Icons.palette_outlined, Icons.dashboard_outlined,
-                Icons.play_circle_outline][i]),
-              title: Text(_sections[i]),
-              onTap: _blocked ? null : () => setState(() => _section = i),
-            ),
-        ]);
-        final editor = SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Center(child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (!wide) ...[
-                DropdownButton<int>(
-                  isExpanded: true, value: _section,
-                  items: [for (var i = 0; i < _sections.length; i++)
-                    DropdownMenuItem(value: i, child: Text(_sections[i]))],
-                  onChanged: _blocked ? null : (i) { if (i != null) setState(() => _section = i); },
-                ),
-                const SizedBox(height: 16),
-                _preview(),
-                const SizedBox(height: 24),
-              ],
-              _editor(),
-            ]),
-          )),
-        );
-        if (!wide) return editor;
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 220, child: SingleChildScrollView(child: menu)),
-          const VerticalDivider(width: 1),
-          Expanded(child: editor),
-          const VerticalDivider(width: 1),
-          SizedBox(width: 330, child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Live preview', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              _preview(),
-            ]),
-          )),
-        ]);
-      }),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
-            OutlinedButton(onPressed: _blocked ? null : _reset, child: const Text('Reset draft')),
-            OutlinedButton(onPressed: _blocked ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
-            FilledButton(onPressed: _blocked ? null : _publish,
-              child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
-          ]),
-        ),
-      ),
-    ),
-  );
-  }
+  Widget build(BuildContext context) => _embedded(context);
 }
