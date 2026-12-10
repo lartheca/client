@@ -400,8 +400,6 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                       _field('Server ticket', _ticket, secret: true),
                       FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect')),
                     ] else ...[
-                      const Text('Connected via iroh'),
-                      const SizedBox(height: 16),
                       if (_unlock != null) ...[
                         const Text('Profile unlocked'),
                         TextButton(onPressed: _busy ? null : () => setState(() {
