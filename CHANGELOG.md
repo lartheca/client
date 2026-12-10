@@ -10,6 +10,8 @@ Every pull request that changes behavior, screens, supported platforms or depend
 
 ### Added
 
+- Current integration snapshot (2026-12-10): native macOS iroh pairing and Keychain sign-in, profile chooser, streaming/account/admin navigation, profile/account/device management, server branding and Theme Studio, provider credential cards with live connection tests, TMDB discovery/search/details. Local pairing, sign-in, branding and provider UI reported working. Latest discovery CI passed, graphical discovery pending. Arr menus are placeholders; playback and other platforms remain incomplete. Earlier entries describe their original stages.
+
 - Flutter project skeleton: `lib/core`, `lib/features`, `lib/shared`, `native/`, `tvos/`, `tool/`.
 - Server setup screen: validates the address (adds `http://`, keeps a reverse-proxy sub-path, rejects other schemes, queries, credentials), checks `GET /api/v1/health`, and explains failures: unreachable, timeout, untrusted certificate, no Lartheca server, media engine down.
 - Minimal API client (Dio) for the health endpoint, to be replaced by the client generated from the OpenAPI contract (`tool/generate_api.sh`).
