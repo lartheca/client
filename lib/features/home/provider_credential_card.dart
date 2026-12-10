@@ -29,6 +29,7 @@ class ProviderCredentialCard extends StatefulWidget {
 class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
   final _key = TextEditingController();
   bool _busy = false;
+  bool _editing = false;
   bool? _configured;
   String? _message;
 
@@ -73,6 +74,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
           _configured = data['configured'] as bool;
         } else if (method != 'GET' && response['status'] == 204) {
           _configured = method == 'PUT';
+          _editing = false;
           _message = method == 'PUT'
               ? 'Saved securely. Connection not tested.'
               : 'Credential removed.';
@@ -113,50 +115,138 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
     if (mounted && confirmed == true) await _operate('DELETE');
   }
 
+  void _cancelEdit() {
+    _key.clear();
+    setState(() => _editing = false);
+  }
+
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(widget.name, style: Theme.of(context).textTheme.titleLarge),
-          Text(widget.description),
-          const SizedBox(height: 8),
-          Text(switch (_configured) {
-            true => 'Credential stored · not validated',
-            false => 'Not configured',
-            null => 'Status unknown',
-          }),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _key,
-            obscureText: true,
-            autocorrect: false,
-            enableSuggestions: false,
-            maxLength: 4096,
-            enabled: !_busy && _configured != null,
-            decoration: const InputDecoration(
-              labelText: 'API key or token',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            FilledButton(
-              onPressed: _busy || _configured == null ? null : () => _operate('PUT'),
-              child: const Text('Save credential'),
-            ),
-            OutlinedButton(
-              onPressed: _busy || _configured != true ? null : _remove,
-              child: const Text('Remove credential'),
-            ),
-            TextButton(onPressed: _busy ? null : _refresh,
-              child: const Text('Refresh')),
-          ]),
-          if (_busy) const LinearProgressIndicator(),
-          if (_message != null) Text(_message!),
-        ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final status = switch (_configured) {
+      true => 'Saved · not tested',
+      false => 'Not configured',
+      null => _busy ? 'Checking…' : 'Status unavailable',
+    };
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.outlineVariant),
       ),
-    ),
-  );
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: colors.secondaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(widget.provider == 'tmdb'
+                      ? Icons.movie_outlined : Icons.image_outlined,
+                    color: colors.onSecondaryContainer),
+                ),
+                const SizedBox(width: 14),
+                Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.name, style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 4),
+                    Text(widget.description, style: theme.textTheme.bodyMedium),
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      Icon(_configured == true ? Icons.lock_outline
+                          : Icons.info_outline, size: 16,
+                        color: colors.onSurfaceVariant),
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(status,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant))),
+                    ]),
+                  ],
+                )),
+                IconButton(
+                  onPressed: _busy ? null : _refresh,
+                  tooltip: 'Refresh credential status',
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            if (_busy) ...[
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+            if (_editing) ...[
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 8),
+              Text(_configured == true
+                ? 'Replace the existing credential'
+                : 'Add your personal API credential',
+                style: theme.textTheme.titleSmall),
+              const SizedBox(height: 6),
+              Text('The credential is encrypted on the server and never displayed again.',
+                style: theme.textTheme.bodySmall),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _key,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                maxLength: 4096,
+                enabled: !_busy && _configured != null,
+                decoration: const InputDecoration(
+                  labelText: 'API key or token',
+                  prefixIcon: Icon(Icons.key_outlined),
+                  border: OutlineInputBorder(),
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _key,
+                  builder: (context, value, child) => FilledButton(
+                    onPressed: _busy || _configured == null || value.text.trim().isEmpty
+                        ? null : () => _operate('PUT'),
+                    child: const Text('Save securely'),
+                  ),
+                ),
+                TextButton(onPressed: _busy ? null : _cancelEdit,
+                  child: const Text('Cancel')),
+              ]),
+            ] else ...[
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                  onPressed: _busy || _configured == null
+                      ? null : () => setState(() => _editing = true),
+                  icon: Icon(_configured == true ? Icons.edit_outlined : Icons.add),
+                  label: Text(_configured == true ? 'Replace key' : 'Configure'),
+                ),
+                if (_configured == true)
+                  TextButton(
+                    onPressed: _busy ? null : _remove,
+                    child: Text('Remove', style: TextStyle(color: colors.error)),
+                  ),
+              ]),
+            ],
+            if (_message != null) ...[
+              const SizedBox(height: 8),
+              Text(_message!, style: theme.textTheme.bodySmall),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
