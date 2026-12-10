@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api/native_transport.dart';
+import '../home/native_home_screen.dart';
 
 class NativeSetupScreen extends StatefulWidget {
   const NativeSetupScreen({super.key, this.transport = const NativeTransport()});
@@ -285,7 +286,22 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
       );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final session = _session;
+    final unlock = _unlock;
+    if (session != null && unlock != null) {
+      final name = _profiles.where((p) => p['id'] == _selected).firstOrNull?['name'];
+      return NativeHomeScreen(
+        transport: widget.transport,
+        session: session,
+        unlock: unlock,
+        profileName: name is String ? name : 'Profile',
+        email: _email.text,
+        onLock: () => setState(() { _unlock = null; _selected = null; }),
+        onSignOut: _logout,
+      );
+    }
+    return Scaffold(
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -378,4 +394,5 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
           ),
         ),
       );
+  }
 }
