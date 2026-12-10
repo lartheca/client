@@ -420,9 +420,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Semantics(selected: selected, child: Tooltip(message: label, child: Material(
           color: selected ? colors.primary.withValues(alpha: .16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: MediaDesign.panelCorners(theme),
           child: InkWell(
-            borderRadius: BorderRadius.circular(10), onTap: action,
+            borderRadius: MediaDesign.panelCorners(theme), onTap: action,
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: Row(mainAxisAlignment: _compactSidebar ? MainAxisAlignment.center : MainAxisAlignment.start,
                 children: [
@@ -1213,7 +1213,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = MediaDesign.components(_appearance.theme(Theme.of(context)));
+    final theme = MediaDesign.components(_appearance.theme(Theme.of(context)),
+      controlRadius: _appearance.radius);
     return Theme(
       data: theme,
       child: Builder(builder: (context) {
