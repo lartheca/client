@@ -164,27 +164,25 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       if (_appearance.flag('show_hero', true)) Container(
         constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
         padding: const EdgeInsets.all(32),
-        decoration: BoxDecoration(
-          gradient: _background != null ? null : LinearGradient(colors: [
-            theme.colorScheme.primaryContainer,
-            theme.colorScheme.surfaceContainerHighest,
-          ]),
-          borderRadius: BorderRadius.circular(20),
-          color: _background == null ? null : Colors.black,
-          image: _background == null ? null : _appearance.backgroundImage(MemoryImage(_background!)),
-        ),
+        decoration: _background == null
+          ? _appearance.panelDecoration(theme.colorScheme)
+          : BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(_appearance.panelRadius),
+              image: _appearance.backgroundImage(MemoryImage(_background!)),
+            ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(_universes[_universe].$2, size: 44,
-              color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white),
+              color: _background == null ? theme.colorScheme.onSurface : Colors.white),
             const SizedBox(height: 16),
             Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
               style: theme.textTheme.headlineMedium?.copyWith(
-                color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white)),
+                color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
             const SizedBox(height: 12),
             Text(_appearance.string('tagline', 'Your personal media collection'),
-              style: TextStyle(color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white)),
+              style: TextStyle(color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
           ],
         ),
       ),
