@@ -165,15 +165,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
         padding: const EdgeInsets.all(32),
         decoration: BoxDecoration(
-          gradient: LinearGradient(colors: [
+          gradient: _background != null ? null : LinearGradient(colors: [
             theme.colorScheme.primaryContainer,
             theme.colorScheme.surfaceContainerHighest,
           ]),
           borderRadius: BorderRadius.circular(20),
-          image: _background == null ? null : DecorationImage(
-            image: MemoryImage(_background!), fit: BoxFit.cover,
-            colorFilter: const ColorFilter.mode(Colors.black54, BlendMode.darken),
-          ),
+          color: _background == null ? null : Colors.black,
+          image: _background == null ? null : _appearance.backgroundImage(MemoryImage(_background!)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -307,13 +305,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         };
         return Scaffold(
           appBar: AppBar(
-            title: Row(children: [
+            toolbarHeight: _appearance.logoHeight + 16 > 56 ? _appearance.logoHeight + 16 : 56,
+            title: Row(mainAxisAlignment: _appearance.logoAlignment, children: [
               if (_logo != null) ...[
-                Image.memory(_logo!, height: 36, width: 72, fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
-                const SizedBox(width: 12),
+                Image.memory(_logo!, height: _appearance.logoHeight, width: _appearance.logoWidth, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => Text(_appearance.name)),
+                if (_appearance.flag('show_service_name', true)) const SizedBox(width: 12),
               ],
-              Flexible(child: Text(_appearance.name, overflow: TextOverflow.ellipsis,
+              if (_logo == null || _appearance.flag('show_service_name', true))
+                Flexible(child: Text(_appearance.name, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2))),
             ]),
             actions: [
