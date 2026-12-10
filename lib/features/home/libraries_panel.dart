@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
 import 'media_upload_dialog.dart';
+import 'media_probe.dart';
 
 /// The library configuration is separate from the profile's visible catalogue.
 class LibrariesPanel extends StatefulWidget {
@@ -267,6 +268,11 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                 const SizedBox(height: MediaDesign.space4),
                 Text(item['overview'] as String),
               ],
+              if (const ['movie', 'episode'].contains(item['kind']) &&
+                  item['available'] == true && item['can_play'] == true)
+                MediaProbe(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, itemId: item['id'] as String,
+                  language: widget.language),
             ],
           ))),
           actions: [
