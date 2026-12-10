@@ -51,6 +51,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _appearanceAvailable = false;
   int _tab = 0;
   int _adminSection = 0;
+  int _accountSection = 0;
   bool _loadingAccounts = false;
   bool _managingAccount = false;
   String? _accountsError;
@@ -606,13 +607,25 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     if (index == 4) _loadAccounts();
   }
 
-  Widget _account(ThemeData theme) => ListView(
-    padding: const EdgeInsets.all(24),
-    children: [
-      Text('Account settings', style: theme.textTheme.headlineMedium),
-      const SizedBox(height: 16),
-      ListTile(leading: const Icon(Icons.person_outline), title: Text(widget.profileName), subtitle: Text(widget.email)),
-      const SizedBox(height: 16),
+  String _accountLabel(String en, String fr) =>
+      _appearance.string('default_language', 'en') == 'fr' ? fr : en;
+
+  Widget _account(ThemeData theme) {
+    final sections = [
+      (_accountLabel('Profile', 'Profil'), Icons.person_outline),
+      (_accountLabel('Profiles', 'Profils'), Icons.group_outlined),
+      (_accountLabel('Security', 'Sécurité'), Icons.shield_outlined),
+      (_accountLabel('Preferences', 'Préférences'), Icons.tune),
+      (_accountLabel('Playback', 'Lecture'), Icons.play_circle_outline),
+      (_accountLabel('Devices', 'Appareils'), Icons.devices_outlined),
+      (_accountLabel('Notifications', 'Notifications'), Icons.notifications_outlined),
+    ];
+    Widget unavailable(String title, String subtitle, IconData icon) =>
+        ListTile(leading: Icon(icon), title: Text(title), subtitle: Text(subtitle),
+          enabled: false);
+    final pending = _accountLabel('Not available yet', 'Pas encore disponible');
+    final content = switch (_accountSection) {
+      1 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text('My profiles', style: theme.textTheme.titleLarge)),
         IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: 'Refresh profiles'),
@@ -647,14 +660,93 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 ],
               ),
         )),
-      const SizedBox(height: 16),
-      ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
-      ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signingOut ? null : _signOut),
-      if (_signingOut) const LinearProgressIndicator(),
-      if (_error != null) Text(_error!),
-      if (!_authorized && !_loading) TextButton(onPressed: _loadDevices, child: const Text('Retry server permission check')),
-    ],
-  );
+
+      ]),
+      2 => Column(children: [
+        unavailable(_accountLabel('Change password', 'Modifier le mot de passe'), pending, Icons.password),
+        ListTile(leading: const Icon(Icons.lock_outline),
+          title: Text(_accountLabel('Lock profile', 'Verrouiller le profil')),
+          onTap: _signingOut ? null : widget.onLock),
+        ListTile(leading: const Icon(Icons.logout),
+          title: Text(_accountLabel('Sign out', 'Se déconnecter')),
+          onTap: _signingOut ? null : _signOut),
+        if (_signingOut) const LinearProgressIndicator(),
+        if (_error != null) Text(_error!),
+      ]),
+      3 => Column(children: [
+        ListTile(leading: const Icon(Icons.language),
+          title: Text(_accountLabel('Server default language', 'Langue par défaut du serveur')),
+          subtitle: Text(_languages[_appearance.string('default_language', 'en')] ?? 'English')),
+        unavailable(_accountLabel('Personal language', 'Langue personnelle'), pending, Icons.translate),
+        unavailable(_accountLabel('Personal appearance', 'Apparence personnelle'), pending, Icons.palette_outlined),
+      ]),
+      4 => Column(children: [
+        unavailable(_accountLabel('Audio language', 'Langue audio'), pending, Icons.audiotrack),
+        unavailable(_accountLabel('Subtitles', 'Sous-titres'), pending, Icons.subtitles_outlined),
+        unavailable(_accountLabel('Playback quality', 'Qualité de lecture'), pending, Icons.high_quality),
+      ]),
+      5 => Column(children: [
+        unavailable(_accountLabel('Manage personal devices', 'Gérer mes appareils'), pending, Icons.devices_outlined),
+        ListTile(leading: const Icon(Icons.logout),
+          title: Text(_accountLabel('Sign out on this device', 'Déconnecter cet appareil')),
+          onTap: _signingOut ? null : _signOut),
+        if (_signingOut) const LinearProgressIndicator(),
+        if (_error != null) Text(_error!),
+      ]),
+      6 => unavailable(_accountLabel('Notification preferences', 'Préférences de notification'), pending, Icons.notifications_outlined),
+      _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Card(child: Padding(padding: const EdgeInsets.all(MediaDesign.space6),
+          child: Row(children: [
+            CircleAvatar(radius: 28, child: Text(widget.profileName.trim().isEmpty ? '?' :
+              widget.profileName.trim().characters.first.toUpperCase())),
+            const SizedBox(width: MediaDesign.space5),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.profileName, style: theme.textTheme.titleLarge),
+              const SizedBox(height: MediaDesign.space2),
+              Text(widget.email),
+            ])),
+          ]))),
+        const SizedBox(height: MediaDesign.space5),
+        ListTile(leading: const Icon(Icons.group_outlined),
+          title: Text(_accountLabel('Manage profiles', 'Gérer les profils')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () { setState(() => _accountSection = 1); _loadOwnProfiles(); }),
+        if (!_authorized && !_loading)
+          TextButton(onPressed: _loadDevices, child: Text(_accountLabel('Retry server permission check', 'Revérifier les autorisations'))),
+      ]),
+    };
+    void select(int value) {
+      setState(() => _accountSection = value);
+      if (value == 1) _loadOwnProfiles();
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
+        if (!wide) DropdownButton<int>(value: _accountSection, isExpanded: true,
+          items: [for (var index = 0; index < sections.length; index++)
+            DropdownMenuItem(value: index, child: Text(sections[index].$1))],
+          onChanged: (value) { if (value != null) select(value); }),
+        Text(sections[_accountSection].$1, style: theme.textTheme.headlineSmall),
+        const SizedBox(height: MediaDesign.space6),
+        content,
+      ]);
+      if (!wide) return panel;
+      return Row(children: [
+        SizedBox(width: 208, child: ListView(padding: const EdgeInsets.all(MediaDesign.space4), children: [
+          Padding(padding: const EdgeInsets.all(MediaDesign.space4),
+            child: Text(_accountLabel('Account', 'Compte'), style: theme.textTheme.titleMedium)),
+          for (var index = 0; index < sections.length; index++)
+            ListTile(selected: index == _accountSection,
+              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
+              leading: Icon(sections[index].$2), title: Text(sections[index].$1),
+              onTap: () => select(index)),
+        ])),
+        const VerticalDivider(width: 1),
+        Expanded(child: panel),
+      ]);
+    });
+  }
 
   Future<void> _openThemeStudio() async {
     if (_editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
@@ -1016,14 +1108,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               ),
             ],
           ),
-          body: placement == 'left'
+          body: placement == 'left' && _tab == 0
             ? Row(children: [
                 SizedBox(width: _compactSidebar ? 72 : 224, child: _desktopSidebar(theme)),
                 const VerticalDivider(width: 1),
                 Expanded(child: page),
               ])
             : Column(children: [
-                if (placement != 'bottom') _navigation(vertical: false),
+                if (placement != 'bottom' && _tab == 0) _navigation(vertical: false),
                 Expanded(child: page),
                 if (placement == 'bottom') SafeArea(top: false, child: _navigation(vertical: false)),
               ]),
