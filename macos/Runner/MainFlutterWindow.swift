@@ -15,7 +15,7 @@ private final class NativeTransport: @unchecked Sendable {
   private var library: UnsafeMutableRawPointer?
   private var handle: OpaquePointer?
 
-  private enum Failure: Error { case unavailable, identity, connection, arguments }
+  private enum Failure: Error { case unavailable, identity(OSStatus), connection, arguments }
 
   private func symbol<T>(_ name: String, as type: T.Type) throws -> T {
     if library == nil {
@@ -42,21 +42,21 @@ private final class NativeTransport: @unchecked Sendable {
     var item: CFTypeRef?
     let status = SecItemCopyMatching(read as CFDictionary, &item)
     if status == errSecSuccess {
-      guard let data = item as? Data, data.count == 32 else { throw Failure.identity }
+      guard let data = item as? Data, data.count == 32 else { throw Failure.identity(errSecDecode) }
       return data
     }
-    guard status == errSecItemNotFound else { throw Failure.identity }
+    guard status == errSecItemNotFound else { throw Failure.identity(status) }
     var key = Data(count: 32)
     let random = key.withUnsafeMutableBytes { bytes in
       SecRandomCopyBytes(kSecRandomDefault, 32, bytes.baseAddress!)
     }
-    guard random == errSecSuccess else { throw Failure.identity }
+    guard random == errSecSuccess else { throw Failure.identity(random) }
     var add = query
     add[kSecValueData as String] = key
     add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     let saved = SecItemAdd(add as CFDictionary, nil)
     if saved == errSecDuplicateItem { return try identity() }
-    guard saved == errSecSuccess else { throw Failure.identity }
+    guard saved == errSecSuccess else { throw Failure.identity(saved) }
     return key
   }
 
@@ -130,7 +130,9 @@ private final class NativeTransport: @unchecked Sendable {
       } catch {
         let code: String
         switch error {
-        case Failure.identity: code = "KEYCHAIN"
+        case Failure.identity(let status):
+          NSLog("Lartheca Keychain operation failed: OSStatus %d", status)
+          code = "KEYCHAIN"
         case Failure.unavailable: code = "NATIVE_LIBRARY"
         case Failure.arguments: code = "INVALID_ARGUMENT"
         default: code = "TRANSPORT"
