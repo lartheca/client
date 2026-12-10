@@ -20,6 +20,8 @@ class DiscoveryPanel extends StatefulWidget {
     this.searchController,
     this.sectionTitle,
     this.groupedSearch = false,
+    this.homeShelf = false,
+    this.onViewAll,
     this.showAttribution = true,
   });
 
@@ -33,6 +35,8 @@ class DiscoveryPanel extends StatefulWidget {
   final TextEditingController? searchController;
   final String? sectionTitle;
   final bool groupedSearch;
+  final bool homeShelf;
+  final VoidCallback? onViewAll;
   final bool showAttribution;
 
   @override
@@ -55,7 +59,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   int _featuredIndex = 0;
   bool _browseAll = false;
   bool get _shelfMode => !_browseAll && (
-    (widget.showHero && _query.isEmpty) ||
+    ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
 
   @override
@@ -695,9 +699,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         Row(children: [
           Expanded(child: Text(widget.sectionTitle ?? (_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche')),
             style: theme.textTheme.titleLarge)),
-          if (_items.isNotEmpty && ((widget.showHero && _query.isEmpty) ||
+          if (_items.isNotEmpty && (((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
               (widget.groupedSearch && _query.isNotEmpty)))
-            TextButton(onPressed: () => setState(() => _browseAll = !_browseAll),
+            TextButton(onPressed: _query.isEmpty && widget.onViewAll != null
+                ? widget.onViewAll : () => setState(() => _browseAll = !_browseAll),
               child: Text(_browseAll
                 ? widget.groupedSearch ? _label('Show less', 'Réduire') : _label('Back to home', 'Retour à l’accueil')
                 : _label('View all', 'Tout afficher'))),
