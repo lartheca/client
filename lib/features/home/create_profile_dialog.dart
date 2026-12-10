@@ -19,6 +19,7 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
   bool _restricted = false;
   bool _protected = false;
   int _age = 12;
+  static const _ageGroups = <int, String>{0: 'All ages', 6: '6+ — Young children', 10: '10+ — Older children', 12: '12+ — Early teens', 16: '16+ — Older teens', 18: '18+ — Adults'};
   bool _changePin = false;
   bool get _editing => widget.profile != null;
 
@@ -103,15 +104,19 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Age restriction'),
-                subtitle: const Text('Saved preference; media filtering is not implemented yet.'),
+                subtitle: const Text('Discovery is blocked for restricted profiles until classification filtering is available.'),
                 value: _restricted,
                 onChanged: (value) => setState(() => _restricted = value),
               ),
               if (_restricted) DropdownButtonFormField<int>(
                 initialValue: _age,
-                decoration: const InputDecoration(labelText: 'Maximum age rating'),
-                items: [for (var age = 0; age <= 21; age++)
-                  DropdownMenuItem(value: age, child: Text('$age'))],
+                decoration: const InputDecoration(labelText: 'Content age category'),
+                items: [
+                  for (final group in _ageGroups.entries)
+                    DropdownMenuItem(value: group.key, child: Text(group.value)),
+                  if (!_ageGroups.containsKey(_age))
+                    DropdownMenuItem(value: _age, child: Text('Existing limit: $_age')),
+                ],
                 onChanged: (value) { if (value != null) setState(() => _age = value); },
               ),
               const SizedBox(height: 12),
