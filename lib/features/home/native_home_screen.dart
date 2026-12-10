@@ -11,6 +11,7 @@ import 'theme_studio.dart';
 import 'profile_avatars.dart';
 import 'create_profile_dialog.dart';
 import 'account_admin_dialog.dart';
+import 'provider_credential_card.dart';
 import 'package:flutter/services.dart';
 
 class NativeHomeScreen extends StatefulWidget {
@@ -699,8 +700,21 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           ? 'Free access only. Your own credentials will be stored on the server.'
           : 'Connect your existing self-hosted services using their API credentials.'),
         const SizedBox(height: 16),
-        const Text('Configuration and connection testing are not yet available.'),
-        for (final entry in entries)
+        if (metadata) ...[
+          for (final provider in const [
+            ('tmdb', 'TMDB', 'Movies and TV shows'),
+            ('fanart', 'Fanart.tv', 'Artwork and logos'),
+          ])
+            ProviderCredentialCard(
+              key: ValueKey(provider.$1),
+              provider: provider.$1, name: provider.$2,
+              description: provider.$3, transport: widget.transport,
+              session: widget.session, unlock: widget.unlock,
+            ),
+          const Text('Connection validation is not yet available.'),
+        ] else
+          const Text('Configuration and connection testing are not yet available.'),
+        for (final entry in entries.where((entry) => !metadata || (entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv')))
           Card(child: ListTile(
             leading: Icon(metadata ? Icons.storage_outlined : Icons.extension_outlined),
             title: Text(entry.$1),
