@@ -13,6 +13,9 @@ class _TestTransport extends NativeTransport {
   final bool admin;
   final bool showHero;
   final List<Uri> discoveryRequests = [];
+  int? managedAge;
+  static const managedAccount = '11111111-1111-4111-8111-111111111111';
+  static const managedProfile = '22222222-2222-4222-8222-222222222222';
 
   @override
   Future<void> applyBranding(String name, Uint8List? logo) async {}
@@ -48,7 +51,35 @@ class _TestTransport extends NativeTransport {
       };
     }
     if (uri.path == '/api/v1/profiles') {
-      return {'status': 200, 'body': <Object?>[]};
+      return {'status': 200, 'body': <Map<String, Object?>>[
+        {'id': 'active-profile', 'name': 'Alex', 'avatar': 'cat', 'is_main': true},
+      ]};
+    }
+    if (uri.path == '/api/v1/accounts' && admin) {
+      return {'status': 200, 'body': <String, Object?>{
+        'accounts': <Map<String, Object?>>[
+          {'id': managedAccount, 'display_name': 'Compte test',
+            'email': 'test@example.invalid', 'is_admin': false,
+            'status': 'active', 'profile_count': 1, 'can_approve_devices': false},
+        ],
+        'next_cursor': null,
+      }};
+    }
+    if (uri.path == '/api/v1/accounts/$managedAccount/profiles' && admin) {
+      expect(session, 'test-session');
+      expect(unlock, 'test-unlock');
+      return {'status': 200, 'body': <Map<String, Object?>>[
+        {'id': managedProfile, 'name': 'Profil test', 'avatar': 'fox',
+          'is_main': false, 'pin_required': true, 'max_age': managedAge},
+      ]};
+    }
+    if (uri.path == '/api/v1/accounts/$managedAccount/profiles/$managedProfile/restriction' && admin) {
+      expect(method, 'PATCH');
+      expect(session, 'test-session');
+      expect(unlock, 'test-unlock');
+      expect(body, '{"max_age":12}');
+      managedAge = 12;
+      return {'status': 204};
     }
     if (uri.path == '/api/v1/discovery') {
       expect(method, 'GET');
@@ -92,6 +123,8 @@ Widget _home(_TestTransport transport) => MaterialApp(
     session: 'test-session',
     unlock: 'test-unlock',
     profileName: 'Alex',
+    profileId: 'active-profile',
+    profileAvatar: 'dog',
     email: 'alex@example.invalid',
     onLock: () {},
     onSignOut: () async {},
@@ -227,6 +260,59 @@ void main() {
       await tester.tap(find.byType(PopupMenuButton<int>));
       await tester.pumpAndSettle();
       expect(find.text('Administration serveur'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('current avatar is refreshed and notification screen reports unavailable service',
+    (tester) async {
+      final transport = _TestTransport();
+      await tester.pumpWidget(_home(transport));
+      await tester.pumpAndSettle();
+      expect(find.text('🐱'), findsOneWidget);
+      expect(find.text('🐶'), findsNothing);
+      expect(find.textContaining('Ce produit utilise'), findsNothing);
+      await tester.tap(find.byTooltip('Notifications'));
+      await tester.pumpAndSettle();
+      expect(find.text('Service de notifications indisponible'), findsOneWidget);
+      await tester.tap(find.text('Réglages des notifications'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nouveaux épisodes'), findsOneWidget);
+      for (final toggle in tester.widgetList<Switch>(find.byType(Switch))) {
+        expect(toggle.onChanged, isNull);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('admin can inspect account profiles and persist a restriction through API',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final transport = _TestTransport(admin: true);
+      await tester.pumpWidget(_home(transport));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PopupMenuButton<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Administration serveur'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Utilisateurs').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Compte test'));
+      await tester.pumpAndSettle();
+      expect(find.text('Profil test'), findsOneWidget);
+      final edit = find.byTooltip('Modifier la restriction d’âge');
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      final age = find.text('Classification maximale : 12 ans');
+      await tester.ensureVisible(age);
+      await tester.tap(age);
+      await tester.pumpAndSettle();
+      expect(transport.managedAge, 12);
+      expect(find.textContaining('Âge maximal : 12 ans'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
