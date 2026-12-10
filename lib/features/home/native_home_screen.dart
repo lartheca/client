@@ -10,6 +10,8 @@ import '../../core/api/native_transport.dart';
 import 'theme_studio.dart';
 import 'profile_avatars.dart';
 import 'create_profile_dialog.dart';
+import 'account_admin_dialog.dart';
+import 'package:flutter/services.dart';
 
 class NativeHomeScreen extends StatefulWidget {
   const NativeHomeScreen({
@@ -47,6 +49,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   int _tab = 0;
   int _adminSection = 0;
   bool _loadingAccounts = false;
+  bool _managingAccount = false;
   String? _accountsError;
   String? _accountCursor;
   List<Map<String, Object?>> _accounts = [];
@@ -373,6 +376,93 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  Future<void> _manageAccount(Map<String, Object?> account) async {
+    if (_managingAccount || _loadingAccounts || account['is_admin'] == true) return;
+    final id = account['id'];
+    if (id is! String || id.isEmpty) return;
+    setState(() { _managingAccount = true; _accountsError = null; });
+    try {
+      final draft = await showDialog<Map<String, Object?>>(
+        context: context, builder: (_) => AccountAdminDialog(account: account),
+      );
+      if (!mounted || draft == null) return;
+      final response = await widget.transport.request(
+        'PUT', '/api/v1/accounts/${Uri.encodeComponent(id)}',
+        body: jsonEncode(draft), session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      if (response['status'] == 204) {
+        await _loadAccounts();
+      } else {
+        setState(() => _accountsError = response['status'] == 403
+          ? 'Administrator access and main profile unlock required.'
+          : 'Unable to save account settings.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _accountsError = 'Unable to save account settings. Refresh before retrying.');
+    } finally {
+      if (mounted) setState(() => _managingAccount = false);
+    }
+  }
+
+  Future<void> _issueInvitation() async {
+    if (_managingAccount || _loadingAccounts || _accountsError != null) return;
+    setState(() => _managingAccount = true);
+    try {
+      final days = await showDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Create a single-use invitation'),
+          children: [
+            const Padding(padding: EdgeInsets.all(16), child: Text('Anyone holding this ticket can create one ordinary account. Share it privately.')),
+            for (final duration in [1, 3, 7])
+              SimpleDialogOption(onPressed: () => Navigator.pop(context, duration),
+                child: Text('Valid for $duration day(s)')),
+            SimpleDialogOption(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          ],
+        ),
+      );
+      if (!mounted || days == null) return;
+      final response = await widget.transport.request('POST', '/api/v1/invitations',
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'max_uses': 1, 'expires_in': days * 86400}));
+      if (!mounted) return;
+      final body = response['body'];
+      if (response['status'] != 201 || body is! Map || body['ticket'] is! String) {
+        setState(() => _accountsError = 'Unable to issue invitation. Check administrator authorization.');
+        return;
+      }
+      final ticket = body['ticket'] as String;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Invitation created'),
+          content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Expires: ${body['expires_at']}'),
+              const SizedBox(height: 12),
+              const Text('Treat this single-use ticket as a secret. It will not be shown again here.'),
+              const SizedBox(height: 12),
+              SelectableText(ticket),
+            ],
+          ))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+            FilledButton(onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: ticket));
+              if (context.mounted) Navigator.pop(context);
+            }, child: const Text('Copy ticket and close')),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _accountsError = 'Invitation operation failed.');
+    } finally {
+      if (mounted) setState(() => _managingAccount = false);
+    }
+  }
+
   void _selectAdminSection(int index) {
     setState(() => _adminSection = index);
     if (index == 4) _loadAccounts();
@@ -519,7 +609,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           Expanded(child: Text('Users', style: theme.textTheme.headlineSmall)),
           IconButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(), icon: const Icon(Icons.refresh), tooltip: 'Refresh accounts'),
         ]),
-        if (_loadingAccounts) const LinearProgressIndicator(),
+        if (_loadingAccounts || _managingAccount) const LinearProgressIndicator(),
+        Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+          onPressed: _loadingAccounts || _managingAccount || _accountsError != null ? null : _issueInvitation,
+          icon: const Icon(Icons.person_add_outlined), label: const Text('Invite user'),
+        )),
         if (_accountsError != null) Text(_accountsError!),
         for (final account in _accounts)
           Card(child: ListTile(
@@ -527,6 +621,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             title: Text(account['display_name']?.toString() ?? 'Account'),
             subtitle: Text("${account['email']} · ${account['is_admin'] == true ? 'Administrator' : 'User'} · ${account['profile_count']} profiles"),
             trailing: Chip(label: Text(account['status']?.toString() ?? 'Unknown')),
+            onTap: account['is_admin'] == true || _managingAccount || _loadingAccounts ? null : () => _manageAccount(account),
           )),
         if (_accountCursor != null) TextButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(more: true), child: const Text('Load more')),
       ]);
