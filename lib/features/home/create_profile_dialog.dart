@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 import 'profile_avatars.dart';
 
 class CreateProfileDialog extends StatefulWidget {
-  const CreateProfileDialog({super.key});
+  const CreateProfileDialog({super.key, this.profile});
+  final Map<String, Object?>? profile;
 
   @override
   State<CreateProfileDialog> createState() => _CreateProfileDialogState();
@@ -18,6 +19,21 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
   bool _restricted = false;
   bool _protected = false;
   int _age = 12;
+  bool _changePin = false;
+  bool get _editing => widget.profile != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.profile;
+    if (p == null) return;
+    _name.text = p['name']?.toString() ?? '';
+    final avatar = p['avatar'];
+    if (avatar is String && ProfileAvatars.catalog.containsKey(avatar)) _avatar = avatar;
+    final age = p['max_age'];
+    if (age is int && age >= 0 && age <= 21) { _age = age; _restricted = true; }
+    _protected = p['pin_required'] == true;
+  }
 
   @override
   void dispose() {
@@ -32,7 +48,7 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
     final result = <String, Object?>{
       'name': _name.text.trim(),
       'avatar': _avatar,
-      'pin': _protected ? _pin.text : '',
+      if (!_editing || _changePin) 'pin': _protected ? _pin.text : '',
       'max_age': _restricted ? _age : null,
     };
     _pin.clear();
@@ -41,7 +57,7 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add profile'),
+    title: Text(_editing ? 'Edit profile' : 'Add profile'),
     content: SizedBox(
       width: 440,
       child: SingleChildScrollView(
@@ -99,7 +115,13 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
                 onChanged: (value) { if (value != null) setState(() => _age = value); },
               ),
               const SizedBox(height: 12),
-              SwitchListTile(
+              if (_editing) SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Change PIN settings'),
+                value: _changePin,
+                onChanged: (value) => setState(() { _changePin = value; _pin.clear(); }),
+              ),
+              if (!_editing || _changePin) SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Require a PIN'),
                 value: _protected,
@@ -108,7 +130,7 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
                   if (!value) _pin.clear();
                 }),
               ),
-              if (_protected) TextFormField(
+              if (_protected && (!_editing || _changePin)) TextFormField(
                 controller: _pin,
                 obscureText: true,
                 autocorrect: false,
@@ -127,7 +149,7 @@ class _CreateProfileDialogState extends State<CreateProfileDialog> {
     ),
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _submit, child: const Text('Create profile')),
+      FilledButton(onPressed: _submit, child: Text(_editing ? 'Save changes' : 'Create profile')),
     ],
   );
 }
