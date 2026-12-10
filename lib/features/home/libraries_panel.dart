@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
+import 'media_upload_dialog.dart';
 
 /// The library configuration is separate from the profile's visible catalogue.
 class LibrariesPanel extends StatefulWidget {
@@ -385,6 +387,33 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
     }
   }
 
+  Future<void> _importMedia() async {
+    final library = _selected;
+    final id = library?['id'];
+    final paths = library?['paths'];
+    if (!widget.admin || !_canScan || _mutating || !Platform.isMacOS ||
+        id is! String || paths is! List || paths.isEmpty ||
+        paths.any((p) => p is! String)) return;
+    setState(() { _mutating = true; _message = null; });
+    try {
+      final completed = await showDialog<bool>(
+        context: context, barrierDismissible: false,
+        builder: (context) => MediaUploadDialog(
+          transport: widget.transport, session: widget.session, unlock: widget.unlock,
+          libraryId: id, paths: paths.cast<String>(), language: widget.language,
+        ),
+      );
+      if (!mounted) return;
+      if (completed == true) {
+        setState(() => _message = _t(
+          'File imported. Scan the library to make it visible in the catalogue.',
+          'Fichier importé. Lancez une analyse pour le rendre visible dans le catalogue.'));
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
   bool get _canScan => _selected?['enabled'] == true &&
       _selected?['is_restricted'] != true &&
       const ['movies', 'series'].contains(_selected?['media_type']);
@@ -446,8 +475,11 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                   onPressed: _mutating || selected['is_restricted'] == true || selected['media_type'] == 'legacy'
                     ? null : () => _createOrEdit(edit: true),
                   icon: const Icon(Icons.edit_outlined), label: Text(_t('Edit', 'Modifier'))),
-                FilledButton.icon(onPressed: _mutating || !_canScan ? null : _scan,
-                  icon: const Icon(Icons.sync), label: Text(_t('Scan / add content', 'Analyser / ajouter du contenu'))),
+                FilledButton.icon(onPressed: _mutating || !_canScan || !Platform.isMacOS ||
+                    selected['paths'] is! List || (selected['paths'] as List).isEmpty ? null : _importMedia,
+                  icon: const Icon(Icons.upload_file), label: Text(_t('Import file', 'Importer un fichier'))),
+                OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : _scan,
+                  icon: const Icon(Icons.sync), label: Text(_t('Scan library', 'Analyser la bibliothèque'))),
                 OutlinedButton.icon(
                   onPressed: _mutating || selected['enabled'] == true || selected['is_restricted'] == true ||
                     selected['media_type'] == 'legacy' ? null : _delete,
@@ -455,9 +487,11 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
               ],
             )),
           ])),
-          Text(_t('Place media files in the server folders, then scan. Direct uploads are not supported.',
-            'Déposez les médias dans les dossiers du serveur, puis lancez une analyse. Le transfert direct de fichiers n’est pas encore disponible.'),
+          Text(_t('Import a file from macOS or place files directly in the server folders, then scan the library.',
+            'Importez un fichier depuis macOS ou déposez les fichiers dans les dossiers du serveur, puis analysez la bibliothèque.'),
             style: theme.textTheme.bodySmall),
+          if (!Platform.isMacOS) Text(_t('Direct import is not yet available on this platform.',
+            'L’import direct n’est pas encore disponible sur cette plateforme.'), style: theme.textTheme.bodySmall),
           if (!_canScan) Text(_t('Scanning is currently limited to enabled movie and series libraries.',
             'L’analyse est actuellement limitée aux bibliothèques actives de films et séries.'),
             style: theme.textTheme.bodySmall),
