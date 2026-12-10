@@ -90,7 +90,7 @@ class ServerAppearance {
     'liquid_glass' || 'material' => 28,
     'neumorphism' => 22,
     'retro' || 'skeuomorphic' => 10,
-    _ => 18,
+    _ => 10,
   };
 
   BoxDecoration panelDecoration(ColorScheme colors) {
@@ -172,11 +172,12 @@ class ServerAppearance {
       'system' => base.brightness,
       _ => Brightness.dark,
     };
-    final primary = color('primary', const Color(0xFF8B83FF));
+    final primary = color('primary', const Color(0xFF8B5CF6));
     final seed = ColorScheme.fromSeed(seedColor: primary, brightness: brightness);
     final background = color('background', brightness == Brightness.dark
-        ? const Color(0xFF101014) : seed.surface);
-    final surface = color('surface', background);
+        ? const Color(0xFF09090B) : seed.surface);
+    final surface = color('surface', brightness == Brightness.dark
+        ? const Color(0xFF141418) : seed.surface);
     final secondary = color('secondary', seed.secondary);
     final accent = color('accent', seed.tertiary);
     final text = color('text', seed.onSurface);
@@ -185,6 +186,9 @@ class ServerAppearance {
       secondary: secondary, onSecondary: readable(secondary, seed.onSecondary),
       tertiary: accent, onTertiary: readable(accent, seed.onTertiary),
       surface: surface, onSurface: readable(surface, text),
+      surfaceContainerHigh: brightness == Brightness.dark
+          ? Color.alphaBlend(primary.withValues(alpha: 0.04), surface)
+          : seed.surfaceContainerHigh,
     );
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
     final padding = switch (string('button_size', 'normal')) {
@@ -212,6 +216,11 @@ class ServerAppearance {
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape, padding: padding)),
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: shape, padding: padding)),
       chipTheme: ChipThemeData(shape: shape),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(panelRadius)),
+      ),
     );
     final scaled = result.textTheme.apply(
       bodyColor: readable(background, text),
