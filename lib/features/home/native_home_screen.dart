@@ -245,23 +245,24 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
-  Future<void> _createProfile() async {
+  Future<void> _createProfile([Map<String, Object?>? profile]) async {
     if (_creatingProfile || _savingAvatar || _loadingProfiles) return;
     setState(() { _creatingProfile = true; _profilesError = null; });
     Map<String, Object?>? draft;
     try {
       draft = await showDialog<Map<String, Object?>>(
-        context: context, builder: (_) => const CreateProfileDialog(),
+        context: context, builder: (_) => CreateProfileDialog(profile: profile),
       );
       if (!mounted || draft == null) return;
       final body = jsonEncode(draft);
       draft.remove('pin');
       final result = await widget.transport.request(
-        'POST', '/api/v1/profiles', body: body,
+        profile == null ? 'POST' : 'PUT',
+        profile == null ? '/api/v1/profiles' : '/api/v1/profiles/${Uri.encodeComponent(profile['id'] as String)}', body: body,
         session: widget.session, unlock: widget.unlock,
       );
       if (!mounted) return;
-      if (result['status'] == 201) {
+      if (result['status'] == (profile == null ? 201 : 204)) {
         await _loadOwnProfiles();
       } else {
         setState(() => _profilesError = switch (result['status']) {
@@ -275,6 +276,41 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       if (mounted) setState(() => _profilesError = 'Unable to create the profile. Refresh before retrying.');
     } finally {
       draft?.remove('pin');
+      if (mounted) setState(() => _creatingProfile = false);
+    }
+  }
+
+  Future<void> _deleteProfile(Map<String, Object?> profile) async {
+    if (_creatingProfile || _savingAvatar || _loadingProfiles || profile['is_main'] == true) return;
+    final id = profile['id'];
+    if (id is! String || id.isEmpty) return;
+    setState(() { _creatingProfile = true; _profilesError = null; });
+    try {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Delete profile permanently?'),
+          content: Text("Delete ${profile['name']} and its reading and playback progress? This cannot be undone."),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete profile')),
+          ],
+        ),
+      );
+      if (!mounted || confirm != true) return;
+      final result = await widget.transport.request('DELETE', '/api/v1/profiles/${Uri.encodeComponent(id)}',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      if (result['status'] == 204) {
+        await _loadOwnProfiles();
+      } else {
+        setState(() => _profilesError = result['status'] == 403
+          ? 'Unlock your main profile to delete secondary profiles.'
+          : 'Unable to delete profile.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _profilesError = 'Unable to delete profile. Refresh before retrying.');
+    } finally {
       if (mounted) setState(() => _creatingProfile = false);
     }
   }
@@ -355,7 +391,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ]),
       if (_loadingProfiles || _savingAvatar || _creatingProfile) const LinearProgressIndicator(),
       Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
-        onPressed: _loadingProfiles || _savingAvatar || _creatingProfile || _ownProfiles.length >= 10 ? null : _createProfile,
+        onPressed: _loadingProfiles || _savingAvatar || _creatingProfile || _ownProfiles.length >= 10 ? null : () => _createProfile(),
         icon: const Icon(Icons.person_add_outlined), label: const Text('Add profile'),
       )),
       if (_profilesError != null) Text(_profilesError!),
@@ -368,8 +404,20 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           ),
           title: Text(profile['name']?.toString() ?? 'Profile'),
           subtitle: Text(profile['is_main'] == true ? 'Main profile' : 'Secondary profile'),
-          trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Change avatar',
-            onPressed: _savingAvatar || _loadingProfiles || _creatingProfile ? null : () => _changeAvatar(profile)),
+          trailing: profile['is_main'] == true
+            ? IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Change avatar',
+                onPressed: _savingAvatar || _loadingProfiles || _creatingProfile ? null : () => _changeAvatar(profile))
+            : PopupMenuButton<String>(
+                enabled: !_savingAvatar && !_loadingProfiles && !_creatingProfile,
+                onSelected: (action) {
+                  if (action == 'edit') _createProfile(profile);
+                  if (action == 'delete') _deleteProfile(profile);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('Edit profile')),
+                  PopupMenuItem(value: 'delete', child: Text('Delete profile')),
+                ],
+              ),
         )),
       const SizedBox(height: 16),
       ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
