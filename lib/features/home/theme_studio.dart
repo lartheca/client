@@ -134,7 +134,10 @@ class _ThemeStudioState extends State<ThemeStudio> {
   void _reset() {
     setState(() {
       _draft = {...ServerAppearance.defaults().values,
-        'revision': widget.initial.values['revision']};
+        'revision': widget.initial.values['revision'],
+        if (widget.initial.values.containsKey('default_language'))
+          'default_language': widget.initial.values['default_language'],
+      };
       _generation++;
       _message = null;
     });
@@ -405,6 +408,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         Text('Identity', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         _text('name', 'Service name', 64, required: true),
+        _choice('default_language', 'Default interface language', ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'ja'], 'en'),
         _text('tagline', 'Tagline', 160),
         _text('welcome_message', 'Profile welcome message', 240),
         _imageField('logo_asset', 'Service logo'),
