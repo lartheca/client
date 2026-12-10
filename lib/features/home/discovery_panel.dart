@@ -17,6 +17,7 @@ class DiscoveryPanel extends StatefulWidget {
     required this.language,
     this.scrollController,
     this.showHero = false,
+    this.heroHeight = 'medium',
     this.searchController,
     this.sectionTitle,
     this.groupedSearch = false,
@@ -31,6 +32,7 @@ class DiscoveryPanel extends StatefulWidget {
   final String language;
   final ScrollController? scrollController;
   final bool showHero;
+  final String heroHeight;
   final TextEditingController? searchController;
   final String? sectionTitle;
   final bool groupedSearch;
@@ -255,7 +257,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final wide = constraints.maxWidth >= MediaDesign.desktop;
       final inset = wide ? MediaDesign.space7 : MediaDesign.space5;
       final minHeight = MediaDesign.homeHero(
-        constraints.maxWidth, MediaQuery.sizeOf(context).height);
+        constraints.maxWidth, MediaQuery.sizeOf(context).height, size: widget.heroHeight);
       return ClipRRect(
         borderRadius: MediaDesign.panelCorners(theme),
         child: Stack(children: [
