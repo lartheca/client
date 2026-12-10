@@ -9,6 +9,10 @@ class NativeTransport {
 
   static const _channel = MethodChannel('lartheca/iroh');
 
+  Future<void> applyBranding(String name, Uint8List? logo) async {
+    await _channel.invokeMethod<void>('applyBranding', {'name': name, 'logo': logo});
+  }
+
   Future<Uint8List?> pickAppearanceImage() =>
       _channel.invokeMethod<Uint8List>('pickAppearanceImage');
 
