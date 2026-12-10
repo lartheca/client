@@ -272,8 +272,29 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   void _selectUniverse(int index) {
+    if (_globalSearch.text.isNotEmpty) _globalSearch.clear();
     if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
     setState(() { _tab = 0; _universe = index; });
+  }
+
+  String _universeLabel(int index) => _accountLabel(
+    _universes[index].$1,
+    const ['Accueil', 'Films', 'Séries', 'Musique', 'Livres',
+      'Comics et mangas', 'Livres audio'][index],
+  );
+
+  void _openArea(int value) {
+    if (value == 2 && !_authorized) return;
+    if (value == 3) {
+      widget.onLock();
+      return;
+    }
+    setState(() => _tab = value);
+    if (value == 1) {
+      _loadOwnProfiles();
+      if (_accountSection == 5) _loadOwnSessions();
+    }
+    if (value == 2 && _adminSection == 4) _loadAccounts();
   }
 
   // Only implemented discovery universes are exposed here. Future server
@@ -286,12 +307,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     children: [
       ListView(
         controller: _streamScroll,
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
         children: [
           if (!sidebar) ...[
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final index in _visibleUniverses)
-                ChoiceChip(label: Text(_universes[index].$1),
+                ChoiceChip(label: Text(_universeLabel(index)),
                   selected: _universe == index,
                   onSelected: (_) => _selectUniverse(index)),
             ]),
@@ -312,9 +333,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ),
       if (_showScrollTop)
         Positioned(right: 24, bottom: 24, child: FloatingActionButton.small(
-          heroTag: null, tooltip: 'Back to top',
+          heroTag: null, tooltip: _accountLabel('Back to top', 'Retour en haut'),
           onPressed: () => _streamScroll.animateTo(0,
-            duration: MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 1) : const Duration(milliseconds: 240),
+            duration: MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 1) : _appearance.motionDuration(false) == Duration.zero ? const Duration(milliseconds: 1) : _appearance.motionDuration(false),
             curve: Curves.easeOutCubic),
           child: const Icon(Icons.keyboard_arrow_up),
         )),
@@ -326,7 +347,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       final colors = theme.colorScheme;
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Tooltip(message: label, child: Material(
+        child: Semantics(selected: selected, child: Tooltip(message: label, child: Material(
           color: selected ? colors.primary.withValues(alpha: .16) : Colors.transparent,
           borderRadius: BorderRadius.circular(10),
           child: InkWell(
@@ -343,34 +364,32 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 ]),
             ),
           ),
-        )),
+        ))),
       );
     }
     return ColoredBox(color: theme.colorScheme.surface, child: Column(children: [
       Align(alignment: Alignment.centerRight, child: IconButton(
-        tooltip: _compactSidebar ? 'Expand navigation' : 'Collapse navigation',
+        tooltip: _compactSidebar ? _accountLabel('Expand navigation', 'Déployer la navigation') : _accountLabel('Collapse navigation', 'Réduire la navigation'),
         onPressed: () => setState(() => _compactSidebar = !_compactSidebar),
         icon: Icon(_compactSidebar ? Icons.menu_open : Icons.menu),
       )),
       Expanded(child: ListView(children: [
-        if (!_compactSidebar) const Padding(padding: EdgeInsets.fromLTRB(20, 12, 12, 8),
-          child: Text('STREAMING')),
+        if (!_compactSidebar) Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+          child: Text(_accountLabel('DISCOVER', 'DÉCOUVRIR'),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant, letterSpacing: 1.1)),
+        ),
         for (final index in _visibleUniverses)
-          entry(_universes[index].$1, _universes[index].$2,
+          entry(_universeLabel(index), _universes[index].$2,
             _tab == 0 && _universe == index, () => _selectUniverse(index)),
-        const Divider(indent: 12, endIndent: 12, height: 32),
-        entry('Account settings', Icons.person_outline, _tab == 1, () {
-          setState(() => _tab = 1); _loadOwnProfiles();
-          if (_accountSection == 5) _loadOwnSessions();
-        }),
-        if (_authorized)
-          entry('Server administration', Icons.settings_outlined, _tab == 2, () {
-            setState(() => _tab = 2);
-            if (_adminSection == 4) _loadAccounts();
-          }),
       ])),
-      entry('Lock profile', Icons.lock_outline, false, widget.onLock),
-      const SizedBox(height: 8),
+      const Divider(indent: 12, endIndent: 12, height: 24),
+      entry(_accountLabel('Account settings', 'Réglages du compte'),
+        Icons.person_outline, _tab == 1, () => _openArea(1)),
+      entry(_accountLabel('Lock profile', 'Verrouiller le profil'),
+        Icons.lock_outline, false, widget.onLock),
+      const SizedBox(height: MediaDesign.space3),
     ]));
   }
 
@@ -750,13 +769,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     final content = switch (_accountSection) {
       1 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Expanded(child: Text('My profiles', style: theme.textTheme.titleLarge)),
-        IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: 'Refresh profiles'),
+        Expanded(child: Text(_accountLabel('My profiles', 'Mes profils'), style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: _accountLabel('Refresh profiles', 'Actualiser les profils')),
       ]),
       if (_loadingProfiles || _savingAvatar || _creatingProfile) const LinearProgressIndicator(),
       Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
         onPressed: _loadingProfiles || _savingAvatar || _creatingProfile || _ownProfiles.length >= 10 ? null : () => _createProfile(),
-        icon: const Icon(Icons.person_add_outlined), label: const Text('Add profile'),
+        icon: const Icon(Icons.person_add_outlined), label: Text(_accountLabel('Add profile', 'Ajouter un profil')),
       )),
       if (_profilesError != null) Text(_profilesError!),
       for (final profile in _ownProfiles)
@@ -767,9 +786,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               style: const TextStyle(fontSize: 24)),
           ),
           title: Text(profile['name']?.toString() ?? 'Profile'),
-          subtitle: Text(profile['is_main'] == true ? 'Main profile' : 'Secondary profile'),
+          subtitle: Text(profile['is_main'] == true ? _accountLabel('Main profile', 'Profil principal') : _accountLabel('Secondary profile', 'Profil secondaire')),
           trailing: profile['is_main'] == true
-            ? IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Change avatar',
+            ? IconButton(icon: const Icon(Icons.edit_outlined), tooltip: _accountLabel('Change avatar', 'Changer l’avatar'),
                 onPressed: _savingAvatar || _loadingProfiles || _creatingProfile ? null : () => _changeAvatar(profile))
             : PopupMenuButton<String>(
                 enabled: !_savingAvatar && !_loadingProfiles && !_creatingProfile,
@@ -777,9 +796,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                   if (action == 'edit') _createProfile(profile);
                   if (action == 'delete') _deleteProfile(profile);
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('Edit profile')),
-                  PopupMenuItem(value: 'delete', child: Text('Delete profile')),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'edit', child: Text(_accountLabel('Edit profile', 'Modifier le profil'))),
+                  PopupMenuItem(value: 'delete', child: Text(_accountLabel('Delete profile', 'Supprimer le profil'))),
                 ],
               ),
         )),
@@ -840,33 +859,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       if (value == 1) _loadOwnProfiles();
       if (value == 5) _loadOwnSessions();
     }
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= MediaDesign.desktop;
-      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
-        if (!wide) DropdownButton<int>(value: _accountSection, isExpanded: true,
-          items: [for (var index = 0; index < sections.length; index++)
-            DropdownMenuItem(value: index, child: Text(sections[index].$1))],
-          onChanged: (value) { if (value != null) select(value); }),
-        Text(sections[_accountSection].$1, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: MediaDesign.space6),
-        content,
-      ]);
-      if (!wide) return panel;
-      return Row(children: [
-        SizedBox(width: 208, child: ListView(padding: const EdgeInsets.all(MediaDesign.space4), children: [
-          Padding(padding: const EdgeInsets.all(MediaDesign.space4),
-            child: Text(_accountLabel('Account', 'Compte'), style: theme.textTheme.titleMedium)),
-          for (var index = 0; index < sections.length; index++)
-            ListTile(selected: index == _accountSection,
-              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
-              leading: Icon(sections[index].$2), title: Text(sections[index].$1),
-              onTap: () => select(index)),
-        ])),
-        const VerticalDivider(width: 1),
-        Expanded(child: panel),
-      ]);
-    });
+    return MediaSettingsLayout(
+      title: _accountLabel('Account', 'Compte'),
+      sections: sections,
+      selected: _accountSection,
+      onSelected: select,
+      content: content,
+    );
   }
 
   Future<void> _openThemeStudio() async {
@@ -1102,61 +1101,37 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         const Text('Counts include only devices you are authorized to manage.'),
       ]);
     }
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= MediaDesign.desktop;
-      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
-        if (!wide) ...[
-          DropdownButton<int>(value: _adminSection, isExpanded: true,
-            items: [for (var i = 0; i < sections.length; i++)
-              DropdownMenuItem(value: i, child: Text(sections[i].$1))],
-            onChanged: (i) { if (i != null) _selectAdminSection(i); }),
-          const SizedBox(height: 16),
-        ],
-        content,
-      ]);
-      if (!wide) return panel;
-      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 220, child: ListView(padding: const EdgeInsets.all(12), children: [
-          const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
-          for (var i = 0; i < sections.length; i++)
-            ListTile(selected: _adminSection == i,
-              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
-              leading: Icon(sections[i].$2),
-              title: Text(sections[i].$1), onTap: () => _selectAdminSection(i)),
-        ])),
-        const VerticalDivider(width: 1),
-        Expanded(child: panel),
-      ]);
-    });
+    return MediaSettingsLayout(
+      title: _accountLabel('Server administration', 'Administration serveur'),
+      sections: sections,
+      selected: _adminSection,
+      onSelected: _selectAdminSection,
+      content: content,
+      showSectionTitle: false,
+    );
   }
 
   Widget _navigation({required bool vertical}) {
     final entries = [
-      (0, 'Streaming', Icons.play_circle_outline),
-      (1, 'Account settings', Icons.person_outline),
-      if (_authorized) (2, 'Server administration', Icons.dns_outlined),
+      (0, _accountLabel('Media', 'Médias'), Icons.play_circle_outline),
+      (1, _accountLabel('Account', 'Compte'), Icons.person_outline),
     ];
     final children = [
       for (final entry in entries)
         Padding(
-          padding: const EdgeInsets.all(4),
-          child: TextButton.icon(
-            icon: Icon(entry.$3, size: 20),
-            label: Text(entry.$2),
-            style: TextButton.styleFrom(
-              foregroundColor: _tab == entry.$1
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.onSurface,
+          padding: const EdgeInsets.all(MediaDesign.space2),
+          child: Semantics(
+            selected: _tab == entry.$1,
+            child: TextButton.icon(
+              icon: Icon(entry.$3, size: 20),
+              label: Text(entry.$2),
+              style: TextButton.styleFrom(
+                foregroundColor: _tab == entry.$1
+                    ? Theme.of(context).colorScheme.primary
+                    : Theme.of(context).colorScheme.onSurface,
+              ),
+              onPressed: () => _openArea(entry.$1),
             ),
-            onPressed: () {
-              setState(() => _tab = entry.$1);
-              if (entry.$1 == 1) {
-                _loadOwnProfiles();
-                if (_accountSection == 5) _loadOwnSessions();
-              }
-              if (entry.$1 == 2 && _adminSection == 4) _loadAccounts();
-            },
           ),
         ),
     ];
@@ -1182,6 +1157,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         };
         return Scaffold(
           appBar: AppBar(
+            leading: _tab == 0 ? null : IconButton(
+              tooltip: _accountLabel('Back to media', 'Retour aux médias'),
+              onPressed: () => _openArea(0), icon: const Icon(Icons.arrow_back)),
+            automaticallyImplyLeading: false,
             toolbarHeight: (_appearance.logoHeight + 16).clamp(64.0, 76.0).toDouble(),
             titleSpacing: MediaDesign.space5,
             title: Row(children: [
@@ -1227,24 +1206,16 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               PopupMenuButton<int>(
                 tooltip: widget.profileName,
                 enabled: !_signingOut,
-                onSelected: (value) {
-                  if (value == 0) { setState(() => _tab = 0); }
-                  if (value == 1) { setState(() => _tab = 1); _loadOwnProfiles();
-          if (_accountSection == 5) _loadOwnSessions(); }
-                  if (value == 2 && _authorized) {
-                    setState(() => _tab = 2);
-                    if (_adminSection == 4) _loadAccounts();
-                  }
-                  if (value == 3) widget.onLock();
-                },
+                onSelected: _openArea,
                 itemBuilder: (_) => [
                   PopupMenuItem<int>(enabled: false, child: Text(widget.profileName)),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(value: 0, child: Text('Streaming')),
-                  const PopupMenuItem(value: 1, child: Text('Account settings')),
-                  if (_authorized) const PopupMenuItem(value: 2, child: Text('Server administration')),
+                  PopupMenuItem(value: 0, child: Text(_accountLabel('Media', 'Médias'))),
+                  PopupMenuItem(value: 1, child: Text(_accountLabel('Account settings', 'Réglages du compte'))),
+                  if (_authorized) PopupMenuItem(value: 2,
+                    child: Text(_accountLabel('Server administration', 'Administration serveur'))),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(value: 3, child: Text('Switch profile')),
+                  PopupMenuItem(value: 3, child: Text(_accountLabel('Switch profile', 'Changer de profil'))),
                 ],
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: MediaDesign.space5),
@@ -1267,7 +1238,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             : Column(children: [
                 if (placement != 'bottom' && _tab == 0) _navigation(vertical: false),
                 Expanded(child: page),
-                if (placement == 'bottom') SafeArea(top: false, child: _navigation(vertical: false)),
+                if (placement == 'bottom' && _tab != 2)
+                  SafeArea(top: false, child: _navigation(vertical: false)),
               ]),
         );
       }),
