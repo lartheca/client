@@ -1,0 +1,239 @@
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lartheca/core/api/native_transport.dart';
+import 'package:lartheca/core/appearance/server_appearance.dart';
+import 'package:lartheca/core/design/media_design.dart';
+import 'package:lartheca/features/home/native_home_screen.dart';
+
+class _TestTransport extends NativeTransport {
+  _TestTransport({this.admin = false, this.showHero = false});
+
+  final bool admin;
+  final bool showHero;
+  final List<Uri> discoveryRequests = [];
+
+  @override
+  Future<void> applyBranding(String name, Uint8List? logo) async {}
+
+  @override
+  Future<Map<String, Object?>> request(
+    String method,
+    String path, {
+    String body = '',
+    String session = '',
+    String unlock = '',
+  }) async {
+    final uri = Uri.parse(path);
+    if (uri.path == '/api/v1/devices') {
+      return admin
+          ? {'status': 200, 'body': <Object?>[]}
+          : {'status': 403};
+    }
+    if (uri.path == '/api/v1/appearance') {
+      return {
+        'status': 200,
+        'body': <String, Object?>{
+          'schema_version': 1,
+          'revision': 1,
+          'name': 'Lartheca',
+          'default_language': 'fr',
+          'show_hero': showHero,
+          'theme_mode': 'light',
+          'primary': '#2468AC',
+          'visual_style': 'minimal',
+          'motion': 'none',
+        },
+      };
+    }
+    if (uri.path == '/api/v1/profiles') {
+      return {'status': 200, 'body': <Object?>[]};
+    }
+    if (uri.path == '/api/v1/discovery') {
+      expect(method, 'GET');
+      expect(session, 'test-session');
+      expect(unlock, 'test-unlock');
+      discoveryRequests.add(uri);
+      final kind = uri.queryParameters['kind'];
+      expect(kind, anyOf('movie', 'series'));
+      return {
+        'status': 200,
+        'body': <String, Object?>{
+          'items': <Map<String, Object?>>[
+            {
+              'kind': kind,
+              'tmdb_id': kind == 'movie' ? 1 : 2,
+              'title': kind == 'movie' ? 'Film de test' : 'Série de test',
+              'overview': 'Un synopsis de test.',
+            },
+          ],
+          'total_pages': 1,
+        },
+      };
+    }
+    if (uri.path.startsWith('/api/v1/discovery/movie/')) {
+      return {
+        'status': 200,
+        'body': <String, Object?>{
+          'overview': 'Le synopsis complet du film.',
+          'runtime': 110,
+          'genres': <String>['Action'],
+        },
+      };
+    }
+    return {'status': 404};
+  }
+}
+
+Widget _home(_TestTransport transport) => MaterialApp(
+  home: NativeHomeScreen(
+    transport: transport,
+    session: 'test-session',
+    unlock: 'test-unlock',
+    profileName: 'Alex',
+    email: 'alex@example.invalid',
+    onLock: () {},
+    onSignOut: () async {},
+  ),
+);
+
+void main() {
+  test('shared design retains configured colors and shapes', () {
+    final appearance = ServerAppearance({
+      'theme_mode': 'light',
+      'primary': '#2468AC',
+      'visual_style': 'brutalist',
+      'button_shape': 'pill',
+    });
+    final base = appearance.theme(ThemeData.light());
+    final theme = MediaDesign.components(base,
+      controlRadius: appearance.radius);
+
+    expect(theme.colorScheme, base.colorScheme);
+    expect(theme.textTheme, base.textTheme);
+    expect(theme.filledButtonTheme, base.filledButtonTheme);
+    expect(MediaDesign.panelCorners(theme), BorderRadius.zero);
+    final border = theme.inputDecorationTheme.border! as OutlineInputBorder;
+    expect(border.borderRadius, BorderRadius.circular(32));
+  });
+
+  testWidgets('disabled and hidden actions cannot invoke a handler',
+    (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: Wrap(children: [
+          MediaAction(label: 'Ready', icon: Icons.play_arrow,
+            state: MediaActionState.available, primary: true,
+            onPressed: () => calls++),
+          MediaAction(label: 'Unavailable', icon: Icons.download,
+            state: MediaActionState.notImplemented,
+            reason: 'Not available yet', onPressed: () => calls++),
+          MediaAction(label: 'Private action', icon: Icons.lock,
+            state: MediaActionState.hidden,
+            reason: 'Private reason', onPressed: () => calls++),
+        ])),
+      ));
+
+      expect(find.text('Private action'), findsNothing);
+      expect(find.byTooltip('Private reason'), findsNothing);
+      final disabled = tester.widget<OutlinedButton>(
+        find.ancestor(of: find.text('Unavailable'),
+          matching: find.byWidgetPredicate((widget) => widget is OutlinedButton)),
+      );
+      expect(disabled.onPressed, isNull);
+      await tester.tap(find.text('Unavailable'));
+      expect(calls, 0);
+      await tester.tap(find.text('Ready'));
+      expect(calls, 1);
+    },
+  );
+
+  testWidgets('settings shell selects sections on desktop and narrow windows',
+    (tester) async {
+      var selected = 0;
+      Future<void> render(double width) async {
+        await tester.binding.setSurfaceSize(Size(width, 720));
+        await tester.pumpWidget(MaterialApp(home: Scaffold(
+          body: StatefulBuilder(builder: (context, setState) =>
+            MediaSettingsLayout(
+              title: 'Compte',
+              sections: const [
+                ('Profil', Icons.person),
+                ('Sécurité', Icons.lock),
+              ],
+              selected: selected,
+              onSelected: (index) => setState(() => selected = index),
+              content: Text('Section $selected'),
+            )),
+        )));
+        await tester.pumpAndSettle();
+      }
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await render(1100);
+      await tester.tap(find.text('Sécurité'));
+      await tester.pumpAndSettle();
+      expect(find.text('Section 1'), findsOneWidget);
+      await render(360);
+      expect(find.byType(DropdownButton<int>), findsOneWidget);
+      expect(find.text('Section 1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('home honors hidden hero and groups search by available media',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final transport = _TestTransport();
+      await tester.pumpWidget(_home(transport));
+      await tester.pumpAndSettle();
+
+      expect(find.text('À LA UNE'), findsNothing);
+      expect(find.text('Films populaires'), findsOneWidget);
+      expect(find.text('Séries populaires'), findsOneWidget);
+      expect(find.text('Administration serveur'), findsNothing);
+      expect(transport.discoveryRequests.map((uri) => uri.queryParameters['kind']),
+        containsAll(['movie', 'series']));
+
+      await tester.enterText(find.byType(TextField), 'Batman');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Résultats de recherche'), findsOneWidget);
+      final searched = transport.discoveryRequests
+        .where((uri) => uri.queryParameters['q'] == 'Batman')
+        .map((uri) => uri.queryParameters['kind']);
+      expect(searched, containsAll(['movie', 'series']));
+      expect(find.text('Film de test'), findsOneWidget);
+      expect(find.text('Série de test'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byType(PopupMenuButton<int>));
+      await tester.pumpAndSettle();
+      expect(find.text('Administration serveur'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('authorized administration has a separate entry in profile menu',
+    (tester) async {
+      final transport = _TestTransport(admin: true);
+      await tester.pumpWidget(_home(transport));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Administration serveur'), findsNothing);
+      await tester.tap(find.byType(PopupMenuButton<int>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Administration serveur'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tableau de bord'), findsOneWidget);
+      await tester.tap(find.byTooltip('Retour aux médias'));
+      await tester.pumpAndSettle();
+      expect(find.text('Films populaires'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
