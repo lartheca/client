@@ -64,6 +64,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   String? _languageMessage;
   static const _languages = {'en': 'English', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語'};
   int _universe = 0;
+  bool _compactSidebar = false;
+  final _streamScroll = ScrollController();
+  bool _showScrollTop = false;
   bool _authorized = false;
   bool _loading = true;
   bool _mutatingDevice = false;
@@ -85,6 +88,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   @override
   void initState() {
     super.initState();
+    _streamScroll.addListener(_onStreamScroll);
     _loadDevices();
     _loadAppearance();
     _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
@@ -93,6 +97,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   @override
   void dispose() {
     _appearanceTimer?.cancel();
+    _streamScroll.dispose();
     super.dispose();
   }
 
@@ -250,66 +255,113 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
-  Widget _streaming(ThemeData theme) => ListView(
-    padding: const EdgeInsets.all(24),
+  void _onStreamScroll() {
+    final show = _streamScroll.hasClients && _streamScroll.offset > 600;
+    if (show != _showScrollTop && mounted) {
+      setState(() => _showScrollTop = show);
+    }
+  }
+
+  void _selectUniverse(int index) {
+    if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
+    setState(() { _tab = 0; _universe = index; });
+  }
+
+  // Only implemented discovery universes are exposed here. Future server
+  // capabilities must further restrict this list, not expand permissions.
+  Iterable<int> get _visibleUniverses => _appearance.universeOrder
+      .map(ServerAppearance.universeKeys.indexOf)
+      .where((index) => index >= 0 && index <= 2);
+
+  Widget _streaming(ThemeData theme, {required bool sidebar}) => Stack(
     children: [
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
+      ListView(
+        controller: _streamScroll,
+        padding: const EdgeInsets.all(24),
         children: [
-          for (final key in _appearance.universeOrder)
-            ChoiceChip(
-              avatar: Icon(_universes[ServerAppearance.universeKeys.indexOf(key)].$2, size: 18),
-              label: Text(_universes[ServerAppearance.universeKeys.indexOf(key)].$1),
-              selected: _universe == ServerAppearance.universeKeys.indexOf(key),
-              onSelected: (_) => setState(() => _universe = ServerAppearance.universeKeys.indexOf(key)),
-            ),
+          if (!sidebar) ...[
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final index in _visibleUniverses)
+                ChoiceChip(label: Text(_universes[index].$1),
+                  selected: _universe == index,
+                  onSelected: (_) => _selectUniverse(index)),
+            ]),
+            const SizedBox(height: 16),
+          ],
+          DiscoveryPanel(
+            key: ValueKey('discovery-$_universe-${_appearance.string('default_language', 'en')}'),
+            transport: widget.transport,
+            session: widget.session,
+            unlock: widget.unlock,
+            kind: _universe == 2 ? 'series' : 'movie',
+            language: _appearance.string('default_language', 'en'),
+            scrollController: _streamScroll,
+            showHero: _universe == 0 && _appearance.flag('show_hero', true),
+          ),
         ],
       ),
-      const SizedBox(height: 24),
-      if (_appearance.flag('show_hero', true)) Container(
-        constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
-        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-        decoration: _background == null
-          ? _appearance.panelDecoration(theme.colorScheme)
-          : BoxDecoration(
-              color: Colors.black,
-              borderRadius: BorderRadius.circular(_appearance.panelRadius),
-              image: _appearance.backgroundImage(MemoryImage(_background!)),
-            ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(_universes[_universe].$2, size: 44,
-              color: _background == null ? theme.colorScheme.onSurface : Colors.white),
-            const SizedBox(height: 16),
-            Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontSize: 28 * _appearance.textScale, fontWeight: FontWeight.w600,
-                color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
-            const SizedBox(height: 12),
-            Text(_appearance.string('tagline', 'Your personal media collection'),
-              style: TextStyle(color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
-          ],
-        ),
-      ),
-      const SizedBox(height: 28),
-      Text('Your library', style: theme.textTheme.titleLarge),
-      const SizedBox(height: 12),
-      const Text('The media catalog is not connected yet. No sample titles are displayed.'),
-      if (_universe <= 2) ...[
-        const SizedBox(height: 28),
-        DiscoveryPanel(
-          key: ValueKey('discovery-$_universe-${_appearance.string('default_language', 'en')}'),
-          transport: widget.transport,
-          session: widget.session,
-          unlock: widget.unlock,
-          kind: _universe == 2 ? 'series' : 'movie',
-          language: _appearance.string('default_language', 'en'),
-        ),
-      ],
+      if (_showScrollTop)
+        Positioned(right: 24, bottom: 24, child: FloatingActionButton.small(
+          heroTag: null, tooltip: 'Back to top',
+          onPressed: () => _streamScroll.animateTo(0,
+            duration: MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 1) : const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic),
+          child: const Icon(Icons.keyboard_arrow_up),
+        )),
     ],
   );
+
+  Widget _desktopSidebar(ThemeData theme) {
+    Widget entry(String label, IconData icon, bool selected, VoidCallback action) {
+      final colors = theme.colorScheme;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Tooltip(message: label, child: Material(
+          color: selected ? colors.primary.withValues(alpha: .16) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10), onTap: action,
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              child: Row(mainAxisAlignment: _compactSidebar ? MainAxisAlignment.center : MainAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 22, color: selected ? colors.primary : colors.onSurfaceVariant),
+                  if (!_compactSidebar) ...[
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: selected ? colors.onSurface : colors.onSurfaceVariant))),
+                  ],
+                ]),
+            ),
+          ),
+        )),
+      );
+    }
+    return ColoredBox(color: theme.colorScheme.surface, child: Column(children: [
+      Align(alignment: Alignment.centerRight, child: IconButton(
+        tooltip: _compactSidebar ? 'Expand navigation' : 'Collapse navigation',
+        onPressed: () => setState(() => _compactSidebar = !_compactSidebar),
+        icon: Icon(_compactSidebar ? Icons.menu_open : Icons.menu),
+      )),
+      Expanded(child: ListView(children: [
+        if (!_compactSidebar) const Padding(padding: EdgeInsets.fromLTRB(20, 12, 12, 8),
+          child: Text('STREAMING')),
+        for (final index in _visibleUniverses)
+          entry(_universes[index].$1, _universes[index].$2,
+            _tab == 0 && _universe == index, () => _selectUniverse(index)),
+        const Divider(indent: 12, endIndent: 12, height: 32),
+        entry('Account settings', Icons.person_outline, _tab == 1, () {
+          setState(() => _tab = 1); _loadOwnProfiles();
+        }),
+        if (_authorized)
+          entry('Server administration', Icons.settings_outlined, _tab == 2, () {
+            setState(() => _tab = 2);
+            if (_adminSection == 4) _loadAccounts();
+          }),
+      ])),
+      entry('Lock profile', Icons.lock_outline, false, widget.onLock),
+      const SizedBox(height: 8),
+    ]));
+  }
 
   Future<void> _loadOwnProfiles() async {
     if (_loadingProfiles) return;
@@ -876,12 +928,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       child: Builder(builder: (context) {
         final narrow = MediaQuery.sizeOf(context).width < 700;
         final preferred = _appearance.string(narrow ? 'navigation_mobile' : 'navigation', 'adaptive');
-        final placement = preferred == 'adaptive' ? (narrow ? 'bottom' : 'top') :
+        final placement = preferred == 'adaptive' ? (narrow ? 'bottom' : 'left') :
             preferred == 'left' && narrow ? 'bottom' : preferred;
         final page = switch (_tab) {
           1 => _account(theme),
           2 when _authorized => _administration(theme),
-          _ => _streaming(theme),
+          _ => _streaming(theme, sidebar: placement == 'left'),
         };
         return Scaffold(
           appBar: AppBar(
@@ -903,7 +955,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           ),
           body: placement == 'left'
             ? Row(children: [
-                SizedBox(width: 230, child: SingleChildScrollView(child: _navigation(vertical: true))),
+                SizedBox(width: _compactSidebar ? 72 : 224, child: _desktopSidebar(theme)),
                 const VerticalDivider(width: 1),
                 Expanded(child: page),
               ])
