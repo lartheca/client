@@ -4,7 +4,7 @@ Native apps for [Lartheca](https://github.com/lartheca), the self-hosted media s
 
 One Flutter (Dart) codebase for Android, iOS, macOS, Windows and Linux, with native modules where the platform requires it, and a dedicated Swift app for Apple TV. Design and decisions: [lartheca/docs](https://github.com/lartheca/docs) (ADR-0007, ADR-0008, ADR-0011).
 
-**Status:** V0 scaffolding. The app connects to a server: it validates the address, calls `GET /api/v1/health` and reports clearly when the address is wrong, unreachable, not a Lartheca server, or when the media engine is down.
+**Status (2026-12-10):** development alpha, draft [PR #3](https://github.com/lartheca/client/pull/3). Native macOS pairing, bootstrap, persistent sign-in, PIN unlock, branding and provider credential administration locally demonstrated. TMDB discovery is implemented but awaits graphical validation. Native playback and other platforms are not release-ready. V1 target: 2026-12-30, conditional on release gates. See [development status](https://github.com/lartheca/docs/blob/docs/contributor-progress/development-status.md).
 
 ## Layout
 
@@ -24,14 +24,7 @@ tool/                     Developer scripts
 
 ## First-time setup
 
-The platform folders (`android/`, `ios/`, `macos/`, `windows/`, `linux/`) are not committed yet. Generate them once with:
-
-```sh
-flutter create --org org.lartheca --project-name lartheca \
-  --platforms android,ios,macos,windows,linux .
-```
-
-Then commit them, together with the generated `pubspec.lock`.
+macOS and iOS platform projects and the Dart lockfile are committed. The other platform builds require separate setup and verification. On macOS, install the pinned Rust toolchain, CMake, Flutter and Xcode; the build embeds the Rust C ABI library through tool/build_macos_core.sh. Configure local Apple Development signing and Keychain capabilities for the sandboxed app. Never commit personal signing team settings. A clean-machine signing workflow still needs validation.
 
 ## Develop
 
@@ -42,7 +35,7 @@ flutter test
 flutter run            # pick a device
 ```
 
-To test against a local server, run [lartheca/server](https://github.com/lartheca/server) and enter its address (`localhost:7700` on desktop, your computer's LAN IP on a phone).
+To test the native macOS app, run the matching server development branch and enter its iroh setup or pairing ticket. The app persists a sanitized server locator, device identity and opaque session in Keychain, not passwords or PINs. The legacy direct-HTTP scaffold exists only for explicit tests; plain HTTP is not the native production transport. Use `flutter run -d macos` and see [testing instructions](https://github.com/lartheca/docs/blob/docs/contributor-progress/testing.md).
 
 ## API client
 
