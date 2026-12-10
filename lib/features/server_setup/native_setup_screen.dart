@@ -142,7 +142,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
       final values = profiles['body'];
       if (profiles['status'] != 200 || values is! List) {
         await widget.transport.request('DELETE', '/api/v1/session', session: token);
-        if (mounted) setState(() => _message = 'Unable to load profiles.');
+        if (mounted) setState(() => _message = 'Unable to load profiles (HTTP ${profiles['status'] ?? 'unavailable'}).');
         return;
       }
       setState(() {
