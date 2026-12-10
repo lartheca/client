@@ -377,6 +377,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       language: language,
                       searchController: _globalSearch,
                       showHero: !searching && _appearance.flag('show_hero', true),
+                      heroHeight: _appearance.string('hero_height', 'medium'),
                       homeShelf: !searching,
                       groupedSearch: searching,
                       sectionTitle: searching
