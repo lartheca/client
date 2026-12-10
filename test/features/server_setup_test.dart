@@ -13,7 +13,7 @@ Widget appWith(FakeAdapter adapter) => ProviderScope(
           (url) => LarthecaApi(url, dio: fakeDio(adapter)),
         ),
       ],
-      child: const LarthecaApp(),
+      child: const LarthecaApp(native: false),
     );
 
 Future<void> connect(WidgetTester tester, String address) async {
