@@ -227,49 +227,60 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   }
 
   void _details(Map<Object?, Object?> item) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        insetPadding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 720),
-          child: SingleChildScrollView(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AspectRatio(aspectRatio: 16 / 9, child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _art(item['backdrop_id'], backdrop: true),
-                  const DecoratedBox(decoration: BoxDecoration(
-                    gradient: LinearGradient(begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Colors.black87]))),
-                  Positioned(top: 12, right: 12, child: IconButton.filled(
-                    tooltip: 'Close', onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close))),
-                  Positioned(left: 24, right: 24, bottom: 24,
-                    child: Text(item['title']?.toString() ?? '',
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        color: Colors.white, fontWeight: FontWeight.bold))),
-                ],
-              )),
-              Padding(padding: const EdgeInsets.all(24), child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_metadata(item), style: Theme.of(context).textTheme.titleSmall),
-                  const SizedBox(height: 16),
-                  Text(item['overview']?.toString() ?? '',
-                    style: Theme.of(context).textTheme.bodyLarge),
-                  const SizedBox(height: 16),
-                  const Text('Library availability is not connected yet.'),
-                ],
+    final theme = Theme.of(context);
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (context) => Theme(
+        data: theme,
+        child: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              SliverAppBar(
+                pinned: true,
+                expandedHeight: 420,
+                backgroundColor: theme.colorScheme.surface,
+                flexibleSpace: FlexibleSpaceBar(
+                  background: Stack(fit: StackFit.expand, children: [
+                    _art(item['backdrop_id'], backdrop: true),
+                    DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent,
+                          theme.colorScheme.surface],
+                        stops: const [0, 0.35, 1],
+                      ),
+                    )),
+                  ]),
+                ),
+              ),
+              SliverToBoxAdapter(child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item['title']?.toString() ?? '',
+                      style: theme.textTheme.displaySmall?.copyWith(
+                        fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 12),
+                    Text(_metadata(item), style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 24),
+                    Text('About', style: theme.textTheme.headlineSmall),
+                    const SizedBox(height: 12),
+                    Text(item['overview']?.toString() ?? '',
+                      style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                    const SizedBox(height: 32),
+                    Text('Metadata', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: 8),
+                    const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+                    const SizedBox(height: 24),
+                  ],
+                ),
               )),
             ],
-          )),
+          ),
         ),
       ),
-    );
+    ));
   }
 
   @override
