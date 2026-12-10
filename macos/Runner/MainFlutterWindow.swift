@@ -218,6 +218,8 @@ private final class NativeTransport: @unchecked Sendable {
 
 class MainFlutterWindow: NSWindow {
   private let transport = NativeTransport()
+  private var originalIcon: NSImage?
+  private var brandingName = "Lartheca"
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -231,7 +233,10 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     channel.setMethodCallHandler { [weak self, transport] call, result in
-      if call.method == "pickAppearanceImage" {
+      if call.method == "applyBranding" {
+        guard let self else { result(nil); return }
+        self.applyBranding(call, result: result)
+      } else if call.method == "pickAppearanceImage" {
         guard let self else {
           result(FlutterError(code: "WINDOW_UNAVAILABLE", message: "Window unavailable.", details: nil))
           return
@@ -242,7 +247,45 @@ class MainFlutterWindow: NSWindow {
       }
     }
 
+    originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  private func applyBranding(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    let name = args["name"] as? String ?? "Lartheca"
+    guard !name.isEmpty, name.count <= 64,
+          name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "Invalid server name.", details: nil))
+      return
+    }
+    var icon = originalIcon
+    if let bytes = args["logo"] as? FlutterStandardTypedData {
+      guard bytes.data.count <= 512 * 1024, let decoded = NSImage(data: bytes.data) else {
+        result(FlutterError(code: "INVALID_ARGUMENT", message: "Invalid branding image.", details: nil))
+        return
+      }
+      icon = decoded
+    }
+    brandingName = name
+    title = name == "Lartheca" ? name : "\(name) — Lartheca"
+    NSApp.applicationIconImage = icon
+    if let menu = NSApp.mainMenu?.items.first?.submenu,
+       let about = menu.items.first(where: { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) || $0.action == #selector(showBrandedAbout(_:)) }) {
+      about.title = "About \(name)"
+      about.target = self
+      about.action = #selector(showBrandedAbout(_:))
+    }
+    result(nil)
+  }
+
+  @objc private func showBrandedAbout(_ sender: Any?) {
+    var options: [NSApplication.AboutPanelOptionKey: Any] = [
+      .applicationName: brandingName == "Lartheca" ? "Lartheca" : "\(brandingName) — Lartheca",
+      .credits: NSAttributedString(string: "Lartheca client. Server-controlled appearance does not change the application publisher or signature.")
+    ]
+    if let icon = NSApp.applicationIconImage { options[.applicationIcon] = icon }
+    NSApp.orderFrontStandardAboutPanel(options: options)
   }
 
   private func pickAppearanceImage(result: @escaping FlutterResult) {
