@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to the Lartheca client are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Until 1.0.0, minor versions may contain breaking changes.
+
+Every pull request that changes behavior, screens, supported platforms or dependencies adds a line under **Unreleased**.
+
+## [Unreleased]
+
+### Added
+
+- Flutter project skeleton: `lib/core`, `lib/features`, `lib/shared`, `native/`, `tvos/`, `tool/`.
+- Server setup screen: validates the address (adds `http://`, keeps a reverse-proxy sub-path, rejects other schemes, queries, credentials), checks `GET /api/v1/health`, and explains failures: unreachable, timeout, untrusted certificate, no Lartheca server, media engine down.
+- Minimal API client (Dio) for the health endpoint, to be replaced by the client generated from the OpenAPI contract (`tool/generate_api.sh`).
+- Material 3 theme with light and dark modes, routing with go_router, state with Riverpod.
+- CI: `flutter analyze` and `flutter test` on every pull request.
+- `README.md`, `CHANGELOG.md`, `CLAUDE.md`.
+
+### Changed
+
+- License: MPL-2.0 instead of GPL-3.0 (ADR-0011).
