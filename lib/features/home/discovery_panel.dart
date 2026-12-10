@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
@@ -26,6 +28,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   final _search = TextEditingController();
   List<Map<Object?, Object?>> _items = [];
   String _query = '';
+  Timer? _debounce;
+  int _generation = 0;
+  bool _queued = false;
   String? _error;
   bool _busy = false;
   int _page = 1;
@@ -39,13 +44,22 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   Future<void> _load({int page = 1, bool search = false}) async {
+    if (search) {
+      _query = _search.text.trim();
+      _generation++;
+      if (_busy) {
+        _queued = true;
+        return;
+      }
+    }
     if (_busy) return;
-    if (search) _query = _search.text.trim();
+    final generation = _generation;
     setState(() {
       _busy = true;
       _error = null;
@@ -61,7 +75,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final response = await widget.transport.request(
         'GET', path, session: widget.session, unlock: widget.unlock,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       final data = response['body'];
       setState(() {
         if (response['status'] == 200 && data is Map<Object?, Object?> &&
@@ -83,10 +97,44 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         }
       });
     } catch (_) {
-      if (mounted) setState(() => _error = 'Unable to reach the server.');
+      if (mounted && generation == _generation) setState(() => _error = 'Unable to reach the server.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_queued) {
+          _queued = false;
+          unawaited(_load());
+        }
+      }
     }
+  }
+
+  String _metadata(Map<Object?, Object?> item) {
+    final date = DateTime.tryParse(item['date']?.toString() ?? '');
+    final locale = Locale(widget.language);
+    final formatted = date == null ? '' :
+        MaterialLocalizations.of(context).formatCompactDate(date);
+    // Material localization follows the active app locale, not the device date.
+    final localized = date == null ? '' : switch (locale.languageCode) {
+      'fr' || 'en' || 'de' || 'es' || 'it' || 'pt' || 'nl' || 'ja' =>
+        _formatDate(date, locale.languageCode),
+      _ => formatted,
+    };
+    final rating = item['rating'];
+    return [if (localized.isNotEmpty) localized,
+      if (rating is num && rating > 0) 'TMDB ${rating.toStringAsFixed(1)}/10']
+      .join(' · ');
+  }
+
+  String _formatDate(DateTime date, String language) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return switch (language) {
+      'en' => '$m/$d/${date.year}',
+      'de' => '$d.$m.${date.year}',
+      'ja' => '${date.year}/$m/$d',
+      _ => '$d/$m/${date.year}',
+    };
   }
 
   void _details(Map<Object?, Object?> item) {
@@ -100,7 +148,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('${item['date'] ?? ''} · TMDB ${item['rating'] ?? ''}/10'),
+              Text(_metadata(item)),
               const SizedBox(height: 16),
               Text(item['overview']?.toString() ?? ''),
               const SizedBox(height: 16),
@@ -133,17 +181,23 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         const SizedBox(height: 12),
         TextField(
           controller: _search,
-          enabled: !_busy,
           maxLength: 100,
+          onChanged: (_) {
+            _generation++;
+            _debounce?.cancel();
+            _debounce = Timer(const Duration(milliseconds: 350), () {
+              if (mounted) _load(search: true);
+            });
+          },
           textInputAction: TextInputAction.search,
-          onSubmitted: (_) => _load(search: true),
+          onSubmitted: (_) { _debounce?.cancel(); _load(search: true); },
           decoration: InputDecoration(
             labelText: 'Search TMDB',
             prefixIcon: const Icon(Icons.search),
             border: const OutlineInputBorder(),
             counterText: '',
             suffixIcon: IconButton(
-              onPressed: _busy ? null : () => _load(search: true),
+              onPressed: () { _debounce?.cancel(); _load(search: true); },
               icon: const Icon(Icons.arrow_forward),
               tooltip: 'Search',
             ),
@@ -168,7 +222,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           Card(child: ListTile(
             leading: Icon(widget.kind == 'movie' ? Icons.movie_outlined : Icons.tv),
             title: Text(item['title']?.toString() ?? ''),
-            subtitle: Text('${item['date'] ?? ''} · TMDB ${item['rating'] ?? ''}/10'),
+            subtitle: Text(_metadata(item)),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _details(item),
           )),
