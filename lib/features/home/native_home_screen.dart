@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/appearance/server_appearance.dart';
 
 import '../../core/api/native_transport.dart';
+import 'theme_studio.dart';
 
 class NativeHomeScreen extends StatefulWidget {
   const NativeHomeScreen({
@@ -33,6 +34,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   ServerAppearance _appearance = ServerAppearance.defaults();
   Timer? _appearanceTimer;
   bool _fetchingAppearance = false;
+  bool _editingAppearance = false;
+  bool _appearanceAvailable = false;
   int _tab = 0;
   int _universe = 0;
   bool _authorized = false;
@@ -66,13 +69,16 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   Future<void> _loadAppearance() async {
-    if (_fetchingAppearance) return;
+    if (_fetchingAppearance || _editingAppearance) return;
     _fetchingAppearance = true;
     try {
       final response = await widget.transport.request('GET', '/api/v1/appearance', session: widget.session);
       if (!mounted || response['status'] != 200) return;
       final appearance = ServerAppearance.parse(response['body']);
-      if (appearance != null) setState(() => _appearance = appearance);
+      if (appearance != null && !_editingAppearance) setState(() {
+        _appearance = appearance;
+        _appearanceAvailable = true;
+      });
     } catch (_) {
       // Preserve the last successful appearance during temporary outages.
     } finally {
@@ -186,11 +192,35 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     ],
   );
 
+  Future<void> _openThemeStudio() async {
+    if (_editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
+    _editingAppearance = true;
+    try {
+      final result = await Navigator.of(context).push<ServerAppearance>(
+        MaterialPageRoute(builder: (_) => ThemeStudio(
+          initial: _appearance, transport: widget.transport,
+          session: widget.session, unlock: widget.unlock,
+        )),
+      );
+      if (mounted && result != null) setState(() => _appearance = result);
+    } finally {
+      _editingAppearance = false;
+      if (mounted) await _loadAppearance();
+    }
+  }
+
   Widget _administration() => ListView(
     padding: const EdgeInsets.all(24),
     children: [
       Text('Server administration', style: Theme.of(context).textTheme.headlineMedium),
       const SizedBox(height: 16),
+      ListTile(
+        leading: const Icon(Icons.palette_outlined),
+        title: const Text('Theme Studio'),
+        subtitle: Text(_appearanceAvailable ? 'Customize the server appearance' : 'Appearance API unavailable'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _appearanceAvailable ? _openThemeStudio : null,
+      ),
       const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('Connected via iroh')),
       Row(children: [
         Expanded(child: Text('Managed devices', style: Theme.of(context).textTheme.titleLarge)),
