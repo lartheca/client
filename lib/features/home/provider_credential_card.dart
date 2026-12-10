@@ -80,7 +80,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
           _configured = null;
           _message = switch (response['status']) {
             401 || 403 => 'Unlock your administrator profile again.',
-            _ => 'Credential operation failed. Refresh to check the status.',
+            _ => 'Credential operation failed (HTTP ${response['status'] ?? 'unavailable'}). Refresh to check the status.',
           };
         }
       });
