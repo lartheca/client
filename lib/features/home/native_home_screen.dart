@@ -1342,7 +1342,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     Widget content;
     if (_adminSection == 8) {
       content = LibrariesPanel(
-        key: ValueKey('admin-libraries-${widget.unlock}'),
+        key: const ValueKey('admin-libraries'),
         transport: widget.transport, session: widget.session, unlock: widget.unlock,
         language: _appearance.string('default_language', 'en'), admin: true,
       );
@@ -1614,7 +1614,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           5 => ListView(
             padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
             children: [LibrariesPanel(
-              key: ValueKey('profile-libraries-${widget.unlock}'),
+              key: const ValueKey('profile-libraries'),
               transport: widget.transport, session: widget.session, unlock: widget.unlock,
               language: _appearance.string('default_language', 'en'),
             )],
