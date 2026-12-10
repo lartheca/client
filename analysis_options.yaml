@@ -9,6 +9,9 @@ analyzer:
     missing_return: error
   exclude:
     - "lib/generated/**"
+    - build/**
+    - ios/**
+    - macos/**
 
 linter:
   rules:
