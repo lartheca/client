@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api/native_transport.dart';
+import '../../core/appearance/server_appearance.dart';
 import '../home/native_home_screen.dart';
 
 class NativeSetupScreen extends StatefulWidget {
@@ -22,6 +23,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   final _profile = TextEditingController();
   final _pin = TextEditingController();
   final _device = TextEditingController(text: 'Mac');
+  ServerAppearance _appearance = ServerAppearance.defaults();
   bool _busy = false;
   bool _restorePending = true;
   bool _savedServer = false;
@@ -40,6 +42,20 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _restore();
     });
+  }
+
+  Future<void> _refreshAppearance(String session) async {
+    try {
+      final result = await widget.transport.request(
+        'GET', '/api/v1/appearance', session: session,
+      );
+      final appearance = ServerAppearance.parse(result['body']);
+      if (mounted && _session == session && result['status'] == 200 && appearance != null) {
+        setState(() => _appearance = appearance);
+      }
+    } catch (_) {
+      // Older servers and temporary outages retain the current appearance.
+    }
   }
 
   Future<void> _restore() async {
@@ -91,6 +107,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         _profiles = values.whereType<Map<Object?, Object?>>()
             .map((p) => Map<String, Object?>.from(p)).toList();
       });
+      await _refreshAppearance(token);
     });
   }
 
@@ -224,6 +241,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         _session = token;
         _profiles = values.whereType<Map>().map((p) => Map<String, Object?>.from(p)).toList();
       });
+      await _refreshAppearance(token);
     });
   }
 
@@ -266,6 +284,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         _unlock = null;
         _selected = null;
         _profiles = [];
+        _appearance = ServerAppearance.defaults();
         _pin.clear();
         _password.clear();
       });
@@ -276,14 +295,14 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     final id = profile['id'] as String;
     final name = profile['name']?.toString() ?? 'Profile';
     final selected = _selected == id;
-    final colors = Theme.of(context).colorScheme;
+    final colors = _appearance.theme(Theme.of(context)).colorScheme;
     return SizedBox(
-      width: 124,
+      width: _appearance.avatarSize + 12,
       child: Semantics(
         selected: selected,
         button: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(_appearance.avatarRadius),
           onTap: _busy ? null : () => setState(() {
             _selected = id;
             _pin.clear();
@@ -291,14 +310,14 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
           child: Column(
             children: [
               AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 112,
-                height: 112,
+                duration: _appearance.motionDuration(MediaQuery.disableAnimationsOf(context)),
+                width: _appearance.avatarSize,
+                height: _appearance.avatarSize,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(colors: [
                     colors.primaryContainer, colors.tertiaryContainer,
                   ], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(_appearance.avatarRadius),
                   border: Border.all(
                     color: selected ? colors.primary : colors.outlineVariant,
                     width: selected ? 3 : 1,
@@ -308,7 +327,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                   alignment: Alignment.center,
                   children: [
                     Text(name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase(),
-                      style: Theme.of(context).textTheme.displaySmall),
+                      style: _appearance.theme(Theme.of(context)).textTheme.displaySmall?.copyWith(color: colors.onPrimaryContainer)),
                     if (profile['pin_required'] == true)
                       const Positioned(right: 10, bottom: 10, child: Icon(Icons.lock_outline, size: 18)),
                   ],
@@ -349,11 +368,16 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         unlock: unlock,
         profileName: name is String ? name : 'Profile',
         email: _email.text,
-        onLock: () => setState(() { _unlock = null; _selected = null; }),
+        onLock: () {
+          setState(() { _unlock = null; _selected = null; });
+          _refreshAppearance(session);
+        },
         onSignOut: _logout,
       );
     }
-    return Scaffold(
+    return Theme(
+      data: _appearance.theme(Theme.of(context)),
+      child: Builder(builder: (context) => Scaffold(
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(
@@ -363,7 +387,9 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Lartheca', style: Theme.of(context).textTheme.headlineLarge),
+                    Text(_appearance.name, textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineLarge),
+                    if (_session != null && _appearance.string('welcome_message', '').isNotEmpty)
+                      Text(_appearance.string('welcome_message', ''), textAlign: TextAlign.center),
                     const SizedBox(height: 16),
                     if (_restorePending) ...[
                       const Text('Restoring your saved connection'),
@@ -452,6 +478,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
             ),
           ),
         ),
-      );
+      )),
+    );
   }
 }
