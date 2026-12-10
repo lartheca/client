@@ -52,6 +52,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   int _tab = 0;
   int _adminSection = 0;
   int _accountSection = 0;
+  bool _loadingOwnSessions = false;
+  bool _revokingOwnSession = false;
+  String? _ownSessionsError;
+  List<Map<Object?, Object?>> _ownSessions = [];
   bool _loadingAccounts = false;
   bool _managingAccount = false;
   String? _accountsError;
@@ -356,6 +360,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         const Divider(indent: 12, endIndent: 12, height: 32),
         entry('Account settings', Icons.person_outline, _tab == 1, () {
           setState(() => _tab = 1); _loadOwnProfiles();
+          if (_accountSection == 5) _loadOwnSessions();
         }),
         if (_authorized)
           entry('Server administration', Icons.settings_outlined, _tab == 2, () {
@@ -607,6 +612,109 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     if (index == 4) _loadAccounts();
   }
 
+  Future<void> _loadOwnSessions() async {
+    if (_loadingOwnSessions) return;
+    setState(() { _loadingOwnSessions = true; _ownSessionsError = null; });
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/account/sessions',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      setState(() {
+        if (result['status'] == 200 && data is Map && data['sessions'] is List) {
+          _ownSessions = (data['sessions'] as List).whereType<Map<Object?, Object?>>().toList();
+        } else {
+          _ownSessions = [];
+          _ownSessionsError = result['status'] == 403
+            ? _accountLabel('Unlock your main profile to manage devices.', 'Déverrouillez votre profil principal pour gérer les appareils.')
+            : _accountLabel('Unable to load sessions.', 'Impossible de charger les sessions.');
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() {
+        _ownSessions = [];
+        _ownSessionsError = _accountLabel('Unable to reach the server.', 'Serveur inaccessible.');
+      });
+    } finally {
+      if (mounted) setState(() => _loadingOwnSessions = false);
+    }
+  }
+
+  Future<void> _revokeOwnSession(Map<Object?, Object?> session) async {
+    if (_revokingOwnSession || _loadingOwnSessions || session['current'] == true) return;
+    final id = session['id'];
+    if (id is! String || !RegExp(r'^[a-fA-F0-9-]{36}$').hasMatch(id)) return;
+    setState(() => _revokingOwnSession = true);
+    try {
+      final confirmed = await showDialog<bool>(context: context,
+        builder: (context) => AlertDialog(
+          title: Text(_accountLabel('Sign out this session?', 'Déconnecter cette session ?')),
+          content: Text(_accountLabel(
+            'This session will lose access. The device remains approved and can sign in again.',
+            'Cette session perdra son accès. L’appareil restera autorisé et pourra se reconnecter.')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false),
+              child: Text(MaterialLocalizations.of(context).cancelButtonLabel)),
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+              child: Text(_accountLabel('Sign out', 'Déconnecter'))),
+          ],
+        ));
+      if (!mounted || confirmed != true) return;
+      final result = await widget.transport.request('DELETE', '/api/v1/account/sessions/$id',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      if (result['status'] == 204) {
+        await _loadOwnSessions();
+      } else {
+        setState(() => _ownSessionsError = _accountLabel(
+          'Revocation denied or unavailable. Refresh before retrying.',
+          'Déconnexion refusée ou indisponible. Actualisez avant de réessayer.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _ownSessionsError = _accountLabel(
+        'Session revocation failed. Refresh before retrying.',
+        'Échec de la déconnexion. Actualisez avant de réessayer.'));
+    } finally {
+      if (mounted) setState(() => _revokingOwnSession = false);
+    }
+  }
+
+  Widget _personalDevices() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text(_accountLabel('Active sessions', 'Sessions actives'))),
+        IconButton(onPressed: _loadingOwnSessions || _revokingOwnSession ? null : _loadOwnSessions,
+          tooltip: _accountLabel('Refresh', 'Actualiser'), icon: const Icon(Icons.refresh)),
+      ]),
+      if (_loadingOwnSessions || _revokingOwnSession) const LinearProgressIndicator(),
+      if (_ownSessionsError != null) Text(_ownSessionsError!),
+      for (final session in _ownSessions)
+        Card(child: ListTile(
+          leading: const Icon(Icons.devices_outlined),
+          title: Text(session['device_name']?.toString() ?? ''),
+          subtitle: Text([
+            session['platform']?.toString() ?? '',
+            if (session['current'] == true) _accountLabel('Current session', 'Session actuelle'),
+            if (DateTime.tryParse(session['expires_at']?.toString() ?? '') case final DateTime expiry)
+              '${_accountLabel('Expires', 'Expiration')} : ${MaterialLocalizations.of(context).formatCompactDate(expiry.toLocal())}',
+          ].join(' · ')),
+          trailing: session['current'] == true ? null : IconButton(
+            tooltip: _accountLabel('Sign out session', 'Déconnecter la session'),
+            onPressed: _loadingOwnSessions || _revokingOwnSession || _ownSessionsError != null
+              ? null : () => _revokeOwnSession(session),
+            icon: const Icon(Icons.logout)),
+        )),
+      if (!_loadingOwnSessions && _ownSessionsError == null && _ownSessions.isEmpty)
+        Text(_accountLabel('No active sessions to display.', 'Aucune session active à afficher.')),
+      const SizedBox(height: MediaDesign.space5),
+      ListTile(leading: const Icon(Icons.logout),
+        title: Text(_accountLabel('Sign out on this device', 'Déconnecter cet appareil')),
+        onTap: _signingOut || _revokingOwnSession ? null : _signOut),
+      if (_signingOut) const LinearProgressIndicator(),
+      if (_error != null) Text(_error!),
+    ],
+  );
+
   String _accountLabel(String en, String fr) =>
       _appearance.string('default_language', 'en') == 'fr' ? fr : en;
 
@@ -685,14 +793,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         unavailable(_accountLabel('Subtitles', 'Sous-titres'), pending, Icons.subtitles_outlined),
         unavailable(_accountLabel('Playback quality', 'Qualité de lecture'), pending, Icons.high_quality),
       ]),
-      5 => Column(children: [
-        unavailable(_accountLabel('Manage personal devices', 'Gérer mes appareils'), pending, Icons.devices_outlined),
-        ListTile(leading: const Icon(Icons.logout),
-          title: Text(_accountLabel('Sign out on this device', 'Déconnecter cet appareil')),
-          onTap: _signingOut ? null : _signOut),
-        if (_signingOut) const LinearProgressIndicator(),
-        if (_error != null) Text(_error!),
-      ]),
+      5 => _personalDevices(),
       6 => unavailable(_accountLabel('Notification preferences', 'Préférences de notification'), pending, Icons.notifications_outlined),
       _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(MediaDesign.space6),
@@ -718,6 +819,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     void select(int value) {
       setState(() => _accountSection = value);
       if (value == 1) _loadOwnProfiles();
+      if (value == 5) _loadOwnSessions();
     }
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= MediaDesign.desktop;
@@ -1030,7 +1132,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             ),
             onPressed: () {
               setState(() => _tab = entry.$1);
-              if (entry.$1 == 1) _loadOwnProfiles();
+              if (entry.$1 == 1) {
+                _loadOwnProfiles();
+                if (_accountSection == 5) _loadOwnSessions();
+              }
               if (entry.$1 == 2 && _adminSection == 4) _loadAccounts();
             },
           ),
@@ -1105,7 +1210,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 enabled: !_signingOut,
                 onSelected: (value) {
                   if (value == 0) { setState(() => _tab = 0); }
-                  if (value == 1) { setState(() => _tab = 1); _loadOwnProfiles(); }
+                  if (value == 1) { setState(() => _tab = 1); _loadOwnProfiles();
+          if (_accountSection == 5) _loadOwnSessions(); }
                   if (value == 2 && _authorized) {
                     setState(() => _tab = 2);
                     if (_adminSection == 4) _loadAccounts();
