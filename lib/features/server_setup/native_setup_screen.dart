@@ -443,9 +443,15 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: MediaDesign.space4),
               Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
                 textAlign: TextAlign.center),
+              const SizedBox(height: MediaDesign.space2),
+              Text(profile['is_main'] == true ? _label('Main profile', 'Profil principal')
+                : _label('Profile', 'Profil'),
+                textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
         ),
@@ -637,12 +643,15 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     final session = _session;
     final unlock = _unlock;
     if (session != null && unlock != null) {
-      final name = _profiles.where((p) => p['id'] == _selected).firstOrNull?['name'];
+      final active = _profiles.where((p) => p['id'] == _selected).firstOrNull;
+      final name = active?['name'];
       return NativeHomeScreen(
         transport: widget.transport,
         session: session,
         unlock: unlock,
         profileName: name is String ? name : 'Profile',
+        profileId: _selected,
+        profileAvatar: active?['avatar'],
         email: _email.text,
         onLock: () {
           setState(() { _unlock = null; _selected = null; });
