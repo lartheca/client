@@ -18,6 +18,9 @@ class DiscoveryPanel extends StatefulWidget {
     this.scrollController,
     this.showHero = false,
     this.searchController,
+    this.sectionTitle,
+    this.groupedSearch = false,
+    this.showAttribution = true,
   });
 
   final NativeTransport transport;
@@ -28,6 +31,9 @@ class DiscoveryPanel extends StatefulWidget {
   final ScrollController? scrollController;
   final bool showHero;
   final TextEditingController? searchController;
+  final String? sectionTitle;
+  final bool groupedSearch;
+  final bool showAttribution;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -48,7 +54,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   int _totalPages = 1;
   int _featuredIndex = 0;
   bool _browseAll = false;
-  bool get _shelfMode => widget.showHero && !_browseAll && _query.isEmpty;
+  bool get _shelfMode => !_browseAll && (
+    (widget.showHero && _query.isEmpty) ||
+    (widget.groupedSearch && _query.isNotEmpty));
 
   @override
   void initState() {
@@ -135,16 +143,16 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               ? data['total_pages'] as int : 1;
         } else {
           _error = switch (response['status']) {
-            401 => 'Your session expired. Sign in again.',
-            403 => 'Discovery is unavailable for this profile or the profile unlock expired.',
-            429 => 'Too many requests. Please retry.',
-            503 => 'TMDB unavailable. Ask your administrator to check the provider.',
+            401 => _label('Your session expired. Sign in again.', 'Votre session a expiré. Reconnectez-vous.'),
+            403 => _label('Discovery is unavailable for this profile or the profile unlock expired.', 'La découverte est indisponible pour ce profil ou le déverrouillage a expiré.'),
+            429 => _label('Too many requests. Please retry.', 'Trop de requêtes. Veuillez réessayer.'),
+            503 => _label('Discovery provider unavailable. Contact your administrator.', 'Le service de découverte est indisponible. Contactez votre administrateur.'),
             _ => 'Discovery failed (HTTP ${response['status'] ?? 'unavailable'}).',
           };
         }
       });
     } catch (_) {
-      if (mounted && generation == _generation) setState(() => _error = 'Unable to reach the server.');
+      if (mounted && generation == _generation) setState(() => _error = _label('Unable to reach the server.', 'Impossible de joindre le serveur.'));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -680,28 +688,31 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             child: Text(_label('Retry', 'Réessayer')),
           )),
         ],
-        if (_shelfMode && _items.isNotEmpty) ...[
+        if (_shelfMode && widget.showHero && _query.isEmpty && _items.isNotEmpty) ...[
           _featured(_items[_featuredIndex.clamp(0, _items.length - 1).toInt()]),
           const SizedBox(height: MediaDesign.space5),
         ],
         Row(children: [
-          Expanded(child: Text(_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche'),
+          Expanded(child: Text(widget.sectionTitle ?? (_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche')),
             style: theme.textTheme.titleLarge)),
-          if (widget.showHero && _query.isEmpty)
+          if (_items.isNotEmpty && ((widget.showHero && _query.isEmpty) ||
+              (widget.groupedSearch && _query.isNotEmpty)))
             TextButton(onPressed: () => setState(() => _browseAll = !_browseAll),
-              child: Text(_browseAll ? _label('Back to home', 'Retour à l’accueil') : _label('View all', 'Tout afficher'))),
+              child: Text(_browseAll
+                ? widget.groupedSearch ? _label('Show less', 'Réduire') : _label('Back to home', 'Retour à l’accueil')
+                : _label('View all', 'Tout afficher'))),
         ]),
         const SizedBox(height: 8),
         if (!_busy && _error == null && _items.isEmpty)
           Text(_label('No titles found.', 'Aucun titre trouvé.')),
-        if (_shelfMode)
+        if (_shelfMode && _items.isNotEmpty)
           SizedBox(height: 250, child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 14),
             itemBuilder: (_, index) => SizedBox(width: MediaDesign.posterWidth, child: _poster(_items[index])),
           ))
-        else LayoutBuilder(builder: (context, constraints) {
+        else if (_items.isNotEmpty) LayoutBuilder(builder: (context, constraints) {
           final columns = (constraints.maxWidth / 172).floor().clamp(1, 8).toInt();
           final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
           return GridView.builder(
@@ -720,8 +731,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (!_shelfMode && _page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
             child: Text(_label('Load more', 'Charger plus'))),
-        const SizedBox(height: 12),
-        Text(_label('This product uses the TMDB API but is not endorsed or certified by TMDB.', 'Ce produit utilise l’API TMDB, mais n’est ni approuvé ni certifié par TMDB.'), style: theme.textTheme.bodySmall),
+        if (widget.showAttribution) ...[
+          const SizedBox(height: MediaDesign.space4),
+          Text(_label('This product uses the TMDB API but is not endorsed or certified by TMDB.', 'Ce produit utilise l’API TMDB, mais n’est ni approuvé ni certifié par TMDB.'), style: theme.textTheme.bodySmall),
+        ],
       ],
     );
   }
