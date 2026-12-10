@@ -156,6 +156,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     }
   }
 
+  String _label(String en, String fr) => widget.language == 'fr' ? fr : en;
+
   String _metadata(Map<Object?, Object?> item) {
     final date = DateTime.tryParse(item['date']?.toString() ?? '');
     final locale = Locale(widget.language);
@@ -264,7 +266,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 width: wide ? constraints.maxWidth * .46 : constraints.maxWidth - 60,
                 child: Column(mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('FEATURED', style: TextStyle(color: Colors.white70,
+                    Text(_label('FEATURED', 'À LA UNE'), style: const TextStyle(color: Colors.white70,
                       letterSpacing: 2, fontSize: 11, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 10),
                     Text(item['title']?.toString() ?? '', maxLines: 2,
@@ -280,15 +282,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     const SizedBox(height: 8),
                     FilledButton.icon(onPressed: () => _details(item),
                       icon: const Icon(Icons.info_outline),
-                      label: const Text('View details')),
+                      label: Text(_label('View details', 'Plus d’informations'))),
                   ]),
               ))),
             if (count > 1) Positioned(right: 12, top: 12, child: Row(children: [
-              IconButton(tooltip: 'Previous featured title',
+              IconButton(tooltip: _label('Previous featured title', 'Contenu précédent'),
                 color: Colors.white, onPressed: () => setState(() {
                   _featuredIndex = (_featuredIndex + count - 1) % count;
                 }), icon: const Icon(Icons.chevron_left)),
-              IconButton(tooltip: 'Next featured title',
+              IconButton(tooltip: _label('Next featured title', 'Contenu suivant'),
                 color: Colors.white, onPressed: () => setState(() {
                   _featuredIndex = (_featuredIndex + 1) % count;
                 }), icon: const Icon(Icons.chevron_right)),
@@ -393,7 +395,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final theme = Theme.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 32),
-      Text('Cast', style: theme.textTheme.headlineSmall),
+      Text(_label('Cast', 'Distribution'), style: theme.textTheme.headlineSmall),
       const SizedBox(height: 16),
       SizedBox(height: 208, child: ListView.separated(
         scrollDirection: Axis.horizontal,
@@ -428,14 +430,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         .map((p) => _detailText(p['name'])).where((v) => v.isNotEmpty).join(', ');
     final runtime = data['runtime'];
     final rows = <(String, String)>[
-      ('Original title', _detailText(data['original_title'])),
-      ('Release date', DateTime.tryParse(_detailText(item['date'])) == null ? '' :
+      (_label('Original title', 'Titre original'), _detailText(data['original_title'])),
+      (_label('Release date', 'Date de sortie'), DateTime.tryParse(_detailText(item['date'])) == null ? '' :
         _formatDate(DateTime.parse(_detailText(item['date'])), widget.language)),
-      ('Director', directors),
-      ('Genres', genres is List ? genres.whereType<String>().join(' · ') : ''),
-      ('Duration', runtime is int && runtime > 0 ? _duration(runtime) : ''),
-      ('Production', studios is List ? studios.whereType<String>().join(' · ') : ''),
-      ('Collection', _detailText(data['collection'])),
+      (_label('Director', 'Réalisation'), directors),
+      (_label('Genres', 'Genres'), genres is List ? genres.whereType<String>().join(' · ') : ''),
+      (_label('Duration', 'Durée'), runtime is int && runtime > 0 ? _duration(runtime) : ''),
+      (_label('Production', 'Production'), studios is List ? studios.whereType<String>().join(' · ') : ''),
+      (_label('Collection', 'Collection'), _detailText(data['collection'])),
     ];
     return LayoutBuilder(builder: (context, constraints) {
       final information = Wrap(spacing: 32, runSpacing: 22, children: [
@@ -460,7 +462,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   Widget _crewDetails(Map<Object?, Object?> data) {
     final crew = _detailRows(data['crew']);
-    if (crew.isEmpty) return const Text('No crew information available.');
+    if (crew.isEmpty) return Text(_label('No crew information available.', 'Aucune information sur l’équipe technique.'));
     final theme = Theme.of(context);
     return Wrap(spacing: 24, runSpacing: 18, children: [
       for (final person in crew)
@@ -492,71 +494,86 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               final genres = data['genres'];
               return CustomScrollView(slivers: [
                 SliverToBoxAdapter(child: LayoutBuilder(builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 760;
-                  return SizedBox(height: wide ? 490 : 490,
-                    child: Stack(fit: StackFit.expand, children: [
-                      _art(item['backdrop_id'], backdrop: true),
-                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                  final wide = constraints.maxWidth >= MediaDesign.desktop;
+                  final inset = wide ? MediaDesign.space7 : MediaDesign.space6;
+                  final minHeight = MediaDesign.homeHero(
+                    constraints.maxWidth, MediaQuery.sizeOf(context).height);
+                  final overview = _detailText(data['overview']).isNotEmpty
+                    ? _detailText(data['overview']) : _detailText(item['overview']);
+                  return Stack(children: [
+                    Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
+                    Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
                         begin: Alignment.centerLeft, end: Alignment.centerRight,
                         colors: [theme.scaffoldBackgroundColor,
                           theme.scaffoldBackgroundColor.withValues(alpha: .82),
                           theme.scaffoldBackgroundColor.withValues(alpha: .08)],
                         stops: const [0, .35, 1],
-                      ))),
-                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                      )))),
+                    Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
                         begin: Alignment.bottomCenter, end: Alignment.topCenter,
                         colors: [theme.scaffoldBackgroundColor, Colors.transparent],
                         stops: const [0, .42],
-                      ))),
-                      Positioned(top: 12, left: 16, child: IconButton(
-                        tooltip: 'Back', onPressed: () => Navigator.pop(context),
+                      )))),
+                    Container(
+                      width: double.infinity,
+                      constraints: BoxConstraints(minHeight: minHeight),
+                      alignment: Alignment.bottomLeft,
+                      padding: EdgeInsets.fromLTRB(inset, 68, inset, MediaDesign.space6),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: wide
+                          ? (constraints.maxWidth * .56).clamp(360.0, 760.0).toDouble()
+                          : double.infinity),
+                        child: Column(mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(item['title']?.toString() ?? '',
+                              maxLines: 3, overflow: TextOverflow.ellipsis,
+                              style: (wide ? theme.textTheme.displayMedium : theme.textTheme.headlineMedium)
+                                ?.copyWith(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: MediaDesign.space4),
+                            Wrap(spacing: MediaDesign.space4, runSpacing: MediaDesign.space2, children: [
+                              Text(_metadata(item)),
+                              if (runtime is int && runtime > 0) Text(_duration(runtime)),
+                              if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
+                            ]),
+                            if (overview.isNotEmpty) ...[
+                              const SizedBox(height: MediaDesign.space5),
+                              Text(overview, maxLines: wide ? 3 : 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                              TextButton(
+                                onPressed: () => showDialog<void>(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: Text(_label('Synopsis', 'Synopsis')),
+                                    content: SingleChildScrollView(child: Text(overview)),
+                                    actions: [TextButton(
+                                      onPressed: () => Navigator.pop(context),
+                                      child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+                                    )],
+                                  ),
+                                ),
+                                child: Text(_label('Read full synopsis', 'Lire le synopsis complet')),
+                              ),
+                            ],
+                          ]),
+                      ),
+                    ),
+                    Positioned(top: MediaDesign.space4, left: MediaDesign.space5,
+                      child: IconButton(
+                        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                        onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back))),
-                      Positioned(left: wide ? 40 : 24, right: 24, bottom: 32,
-                        child: Align(alignment: Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: wide ? constraints.maxWidth * .52 : constraints.maxWidth - 48),
-                            child: Column(mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(item['title']?.toString() ?? '',
-                                  maxLines: 3, overflow: TextOverflow.ellipsis,
-                                  style: (wide ? theme.textTheme.displayMedium : theme.textTheme.headlineMedium)
-                                    ?.copyWith(fontWeight: FontWeight.w800)),
-                                const SizedBox(height: 12),
-                                Wrap(spacing: 12, runSpacing: 6, children: [
-                                  Text(_metadata(item)),
-                                  if (runtime is int && runtime > 0) Text(_duration(runtime)),
-                                  if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
-                                ]),
-                                const SizedBox(height: 18),
-                                Text(_detailText(data['overview']).isNotEmpty
-                                  ? _detailText(data['overview']) : _detailText(item['overview']),
-                                  maxLines: wide ? 5 : 4, overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
-                              ]),
-                          ))),
-                    ]),
-                  );
+                  ]);
                 })),
                 SliverToBoxAdapter(child: Padding(
                   padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
-                      children: [
-                        for (final tab in const [(0, 'About'), (1, 'Cast'), (2, 'Crew'), (3, 'Similar titles')])
-                          InkWell(onTap: () => setPageState(() => selected = tab.$1),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                              decoration: BoxDecoration(border: Border(bottom: BorderSide(
-                                color: selected == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
-                                width: 3))),
-                              child: Text(tab.$2, style: theme.textTheme.titleSmall),
-                            )),
-                      ],
-                    )),
-                    const Divider(height: 1),
-                    const SizedBox(height: MediaDesign.space5),
-                    if (selected == 0) ...[
-                      Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
+                    // Discovery metadata does not grant playback or account capabilities.
+                    // Keep the planned public actions visible but disabled until the
+                    // server and client provide a verified capability and handler.
+                    Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
                         for (final action in [
                           (widget.language == 'fr' ? 'Regarder' : 'Watch', Icons.play_arrow, true),
                           (widget.language == 'fr' ? 'Bande-annonce' : 'Trailer', Icons.movie_outlined, false),
@@ -572,6 +589,23 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                               ? 'Cette fonctionnalité n’est pas encore disponible.'
                               : 'This feature is not available yet.'),
                       ]),
+                    const SizedBox(height: MediaDesign.space6),
+                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
+                      children: [
+                        for (final tab in [(0, _label('About', 'À propos')), (1, _label('Cast', 'Distribution')), (2, _label('Crew', 'Équipe technique')), (3, _label('Similar titles', 'Contenus similaires'))])
+                          InkWell(onTap: () => setPageState(() => selected = tab.$1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                              decoration: BoxDecoration(border: Border(bottom: BorderSide(
+                                color: selected == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
+                                width: 3))),
+                              child: Text(tab.$2, style: theme.textTheme.titleSmall),
+                            )),
+                      ],
+                    )),
+                    const Divider(height: 1),
+                    const SizedBox(height: MediaDesign.space5),
+                    if (selected == 0) ...[
                       const SizedBox(height: MediaDesign.space6),
                       Text('Synopsis',
                         style: theme.textTheme.titleMedium),
@@ -584,15 +618,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     if (snapshot.connectionState != ConnectionState.done)
                       const LinearProgressIndicator()
                     else if (snapshot.hasError)
-                      const Text('Additional metadata is temporarily unavailable.')
+                      Text(_label('Additional metadata is temporarily unavailable.', 'Les informations complémentaires sont temporairement indisponibles.'))
                     else if (selected == 0) _aboutDetails(data, item)
                     else if (selected == 1) _castShelf(_detailRows(data['cast']))
                     else if (selected == 2) _crewDetails(data)
                     else ...[
-                      _relatedShelf('Similar titles', _detailRows(data['similar'])),
-                      _relatedShelf('Recommendations', _detailRows(data['recommendations'])),
+                      _relatedShelf(_label('Similar titles', 'Contenus similaires'), _detailRows(data['similar'])),
+                      _relatedShelf(_label('Recommendations', 'Recommandations'), _detailRows(data['recommendations'])),
                       if (_detailRows(data['similar']).isEmpty && _detailRows(data['recommendations']).isEmpty)
-                        const Text('No related titles available.'),
+                        Text(_label('No related titles available.', 'Aucun contenu similaire disponible.')),
                     ],
                   ]),
                 )),
@@ -624,7 +658,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           const SizedBox(height: 8),
           Align(alignment: Alignment.centerLeft, child: TextButton(
             onPressed: _busy ? null : () => _load(),
-            child: const Text('Retry'),
+            child: Text(_label('Retry', 'Réessayer')),
           )),
         ],
         if (_shelfMode && _items.isNotEmpty) ...[
@@ -632,15 +666,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           const SizedBox(height: 24),
         ],
         Row(children: [
-          Expanded(child: Text(_query.isEmpty ? 'Popular now' : 'Search results',
+          Expanded(child: Text(_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche'),
             style: theme.textTheme.titleLarge)),
           if (widget.showHero && _query.isEmpty)
             TextButton(onPressed: () => setState(() => _browseAll = !_browseAll),
-              child: Text(_browseAll ? 'Back to home' : 'View all')),
+              child: Text(_browseAll ? _label('Back to home', 'Retour à l’accueil') : _label('View all', 'Tout afficher'))),
         ]),
         const SizedBox(height: 8),
         if (!_busy && _error == null && _items.isEmpty)
-          const Text('No titles found.'),
+          Text(_label('No titles found.', 'Aucun titre trouvé.')),
         if (_shelfMode)
           SizedBox(height: 250, child: ListView.separated(
             scrollDirection: Axis.horizontal,
@@ -649,7 +683,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             itemBuilder: (_, index) => SizedBox(width: MediaDesign.posterWidth, child: _poster(_items[index])),
           ))
         else LayoutBuilder(builder: (context, constraints) {
-          final columns = (constraints.maxWidth / 172).floor().clamp(2, 8).toInt();
+          final columns = (constraints.maxWidth / 172).floor().clamp(1, 8).toInt();
           final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
           return GridView.builder(
             shrinkWrap: true,
@@ -666,9 +700,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         }),
         if (!_shelfMode && _page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
-            child: const Text('Load more')),
+            child: Text(_label('Load more', 'Charger plus'))),
         const SizedBox(height: 12),
-        const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+        Text(_label('This product uses the TMDB API but is not endorsed or certified by TMDB.', 'Ce produit utilise l’API TMDB, mais n’est ni approuvé ni certifié par TMDB.'), style: theme.textTheme.bodySmall),
       ],
     );
   }
