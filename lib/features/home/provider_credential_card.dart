@@ -130,7 +130,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
           _message = switch (result['status']) {
             401 || 403 => 'Unlock your administrator profile again.',
             429 => 'Too many tests. Try again later.',
-            _ => 'Connection test failed. Check the server.',
+            _ => 'Connection test failed (HTTP ${result['status'] ?? 'unavailable'}). Check the server.',
           };
         }
       });
