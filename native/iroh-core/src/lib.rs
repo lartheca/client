@@ -87,6 +87,16 @@ impl Client {
         Ok(client)
     }
 
+    /// Persist only the authenticated server locator, never a redemption secret.
+    pub fn server_locator(&self) -> String {
+        PairingTicket(Wire::V1 {
+            addr: self.address.clone(),
+            token: None,
+            purpose: Purpose::Server,
+        })
+        .encode_string()
+    }
+
     pub async fn health(&self) -> anyhow::Result<()> {
         let response = self.request("GET", "/api/v1/health", "", "", "").await?;
         if response.status != 200 {
