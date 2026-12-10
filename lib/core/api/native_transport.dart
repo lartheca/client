@@ -16,6 +16,25 @@ class NativeTransport {
   Future<Uint8List?> pickAppearanceImage() =>
       _channel.invokeMethod<Uint8List>('pickAppearanceImage');
 
+  Future<String?> pickMediaFile() =>
+      _channel.invokeMethod<String>('pickMediaFile');
+
+  Future<String?> hashMediaFile(String path) =>
+      _channel.invokeMethod<String>('hashMediaFile', {'path': path});
+
+  Future<Map<String, Object?>> uploadChunk(
+    String path, Uint8List body, {
+    required String session,
+    required String unlock,
+  }) async {
+    if (body.isEmpty || body.length > 512 * 1024) {
+      throw ArgumentError('Invalid upload chunk size');
+    }
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'uploadChunk', {'path': path, 'body': body, 'session': session, 'unlock': unlock});
+    return result ?? const {'error': 'Native request failed'};
+  }
+
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
 
