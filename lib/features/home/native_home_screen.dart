@@ -44,6 +44,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _appearanceAvailable = false;
   int _tab = 0;
   int _adminSection = 0;
+  bool _loadingAccounts = false;
+  String? _accountsError;
+  String? _accountCursor;
+  List<Map<String, Object?>> _accounts = [];
+  bool _loadingProfiles = false;
+  String? _profilesError;
+  List<Map<String, Object?>> _ownProfiles = [];
   bool _savingLanguage = false;
   String? _languageMessage;
   static const _languages = {'en': 'English', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語'};
@@ -215,12 +222,80 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     ],
   );
 
+  Future<void> _loadOwnProfiles() async {
+    if (_loadingProfiles) return;
+    setState(() { _loadingProfiles = true; _profilesError = null; });
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profiles', session: widget.session);
+      if (!mounted) return;
+      final body = result['body'];
+      if (result['status'] == 200 && body is List) {
+        setState(() => _ownProfiles = body.whereType<Map>().map((p) => Map<String, Object?>.from(p)).toList());
+      } else {
+        setState(() { _ownProfiles = []; _profilesError = 'Unable to load your profiles.'; });
+      }
+    } catch (_) {
+      if (mounted) setState(() { _ownProfiles = []; _profilesError = 'Unable to load your profiles.'; });
+    } finally {
+      if (mounted) setState(() => _loadingProfiles = false);
+    }
+  }
+
+  Future<void> _loadAccounts({bool more = false}) async {
+    if (_loadingAccounts || !_authorized) return;
+    if (more && _accountCursor == null) return;
+    setState(() { _loadingAccounts = true; _accountsError = null; });
+    try {
+      final path = more ? '/api/v1/accounts?after=${Uri.encodeQueryComponent(_accountCursor!)}' : '/api/v1/accounts';
+      final result = await widget.transport.request('GET', path,
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final body = result['body'];
+      if (result['status'] == 200 && body is Map && body['accounts'] is List) {
+        final page = (body['accounts'] as List).whereType<Map>().map((a) => Map<String, Object?>.from(a)).toList();
+        setState(() {
+          _accounts = more ? [..._accounts, ...page] : page;
+          _accountCursor = body['next_cursor'] is String ? body['next_cursor'] as String : null;
+        });
+      } else {
+        setState(() {
+          _accounts = []; _accountCursor = null;
+          _accountsError = result['status'] == 403 ? 'Administrator access required.' : 'Unable to load accounts.';
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() { _accounts = []; _accountCursor = null; _accountsError = 'Unable to load accounts.'; });
+    } finally {
+      if (mounted) setState(() => _loadingAccounts = false);
+    }
+  }
+
+  void _selectAdminSection(int index) {
+    setState(() => _adminSection = index);
+    if (index == 4) _loadAccounts();
+  }
+
   Widget _account(ThemeData theme) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
       Text('Account settings', style: theme.textTheme.headlineMedium),
       const SizedBox(height: 16),
       ListTile(leading: const Icon(Icons.person_outline), title: Text(widget.profileName), subtitle: Text(widget.email)),
+      const SizedBox(height: 16),
+      Row(children: [
+        Expanded(child: Text('My profiles', style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: 'Refresh profiles'),
+      ]),
+      if (_loadingProfiles) const LinearProgressIndicator(),
+      if (_profilesError != null) Text(_profilesError!),
+      for (final profile in _ownProfiles)
+        Card(child: ListTile(
+          leading: const Icon(Icons.account_circle_outlined),
+          title: Text(profile['name']?.toString() ?? 'Profile'),
+          subtitle: Text(profile['is_main'] == true ? 'Main profile' : 'Secondary profile'),
+          trailing: Icon(profile['pin_required'] == true ? Icons.lock_outline : Icons.lock_open),
+        )),
+      const SizedBox(height: 16),
       ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
       ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signingOut ? null : _signOut),
       if (_signingOut) const LinearProgressIndicator(),
@@ -295,6 +370,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ('Devices', Icons.devices_outlined),
       ('Appearance', Icons.palette_outlined),
       ('Languages', Icons.language),
+      ('Users', Icons.people_outline),
     ];
     Widget content;
     if (_adminSection == 1) {
@@ -312,6 +388,23 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
         const SizedBox(height: 16),
         const Text('Approval status is not a live connectivity indicator.'),
+      ]);
+    } else if (_adminSection == 4) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text('Users', style: theme.textTheme.headlineSmall)),
+          IconButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(), icon: const Icon(Icons.refresh), tooltip: 'Refresh accounts'),
+        ]),
+        if (_loadingAccounts) const LinearProgressIndicator(),
+        if (_accountsError != null) Text(_accountsError!),
+        for (final account in _accounts)
+          Card(child: ListTile(
+            leading: const Icon(Icons.person_outline),
+            title: Text(account['display_name']?.toString() ?? 'Account'),
+            subtitle: Text("${account['email']} · ${account['is_admin'] == true ? 'Administrator' : 'User'} · ${account['profile_count']} profiles"),
+            trailing: Chip(label: Text(account['status']?.toString() ?? 'Unknown')),
+          )),
+        if (_accountCursor != null) TextButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(more: true), child: const Text('Load more')),
       ]);
     } else if (_adminSection == 3) {
       final language = _appearance.string('default_language', 'en');
@@ -375,7 +468,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           DropdownButton<int>(value: _adminSection, isExpanded: true,
             items: [for (var i = 0; i < sections.length; i++)
               DropdownMenuItem(value: i, child: Text(sections[i].$1))],
-            onChanged: (i) { if (i != null) setState(() => _adminSection = i); }),
+            onChanged: (i) { if (i != null) _selectAdminSection(i); }),
           const SizedBox(height: 16),
         ],
         content,
@@ -386,7 +479,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
           for (var i = 0; i < sections.length; i++)
             ListTile(selected: _adminSection == i, leading: Icon(sections[i].$2),
-              title: Text(sections[i].$1), onTap: () => setState(() => _adminSection = i)),
+              title: Text(sections[i].$1), onTap: () => _selectAdminSection(i)),
         ])),
         const VerticalDivider(width: 1),
         Expanded(child: panel),
@@ -412,7 +505,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                   ? Theme.of(context).colorScheme.primary
                   : Theme.of(context).colorScheme.onSurface,
             ),
-            onPressed: () => setState(() => _tab = entry.$1),
+            onPressed: () {
+              setState(() => _tab = entry.$1);
+              if (entry.$1 == 1) _loadOwnProfiles();
+              if (entry.$1 == 2 && _adminSection == 4) _loadAccounts();
+            },
           ),
         ),
     ];
