@@ -405,127 +405,161 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     ]);
   }
 
-  Widget _enrichedDetails(Map<Object?, Object?> data) {
+  Widget _aboutDetails(Map<Object?, Object?> data, Map<Object?, Object?> item) {
     final theme = Theme.of(context);
     final genres = data['genres'];
     final studios = data['studios'];
     final crew = _detailRows(data['crew']);
-    final original = _detailText(data['original_title']);
-    final collection = _detailText(data['collection']);
-    final tagline = _detailText(data['tagline']);
+    final directors = crew.where((p) => p['role'] == 'Director')
+        .map((p) => _detailText(p['name'])).where((v) => v.isNotEmpty).join(', ');
     final runtime = data['runtime'];
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (tagline.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        Text(tagline, style: theme.textTheme.titleMedium?.copyWith(fontStyle: FontStyle.italic)),
-      ],
-      const SizedBox(height: 16),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        if (runtime is int && runtime > 0) Chip(label: Text(_duration(runtime))),
-        if (genres is List)
-          for (final genre in genres.whereType<String>()) Chip(label: Text(genre)),
-      ]),
-      if (original.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        Text('Original title: $original'),
-      ],
-      if (studios is List && studios.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        Text('Production: ${studios.whereType<String>().join(' · ')}'),
-      ],
-      if (collection.isNotEmpty) ...[
-        const SizedBox(height: 24),
-        Text('Collection', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: 8),
-        Text(collection, style: theme.textTheme.titleMedium),
-      ],
-      _castShelf(_detailRows(data['cast'])),
-      if (crew.isNotEmpty) ...[
-        const SizedBox(height: 32),
-        Text('Crew', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: 12),
-        Wrap(spacing: 24, runSpacing: 16, children: [
-          for (final person in crew)
-            SizedBox(width: 200, child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_detailText(person['name']), style: theme.textTheme.titleSmall),
-                Text(_detailText(person['role']), style: theme.textTheme.bodySmall),
-              ],
-            )),
-        ]),
-      ],
-      _relatedShelf('Similar titles', _detailRows(data['similar'])),
-      _relatedShelf('Recommendations', _detailRows(data['recommendations'])),
+    final rows = <(String, String)>[
+      ('Original title', _detailText(data['original_title'])),
+      ('Release date', DateTime.tryParse(_detailText(item['date'])) == null ? '' :
+        _formatDate(DateTime.parse(_detailText(item['date'])), widget.language)),
+      ('Director', directors),
+      ('Genres', genres is List ? genres.whereType<String>().join(' · ') : ''),
+      ('Duration', runtime is int && runtime > 0 ? _duration(runtime) : ''),
+      ('Production', studios is List ? studios.whereType<String>().join(' · ') : ''),
+      ('Collection', _detailText(data['collection'])),
+    ];
+    return LayoutBuilder(builder: (context, constraints) {
+      final information = Wrap(spacing: 32, runSpacing: 22, children: [
+        for (final row in rows.where((r) => r.$2.isNotEmpty))
+          SizedBox(width: constraints.maxWidth > 700 ? 220 : 160,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(row.$1, style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant)),
+              const SizedBox(height: 5),
+              Text(row.$2, style: theme.textTheme.titleSmall),
+            ])),
+      ]);
+      if (constraints.maxWidth < 500) return information;
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ClipRRect(borderRadius: BorderRadius.circular(10),
+          child: SizedBox(width: 132, height: 198, child: _art(item['poster_id']))),
+        const SizedBox(width: 28),
+        Expanded(child: information),
+      ]);
+    });
+  }
+
+  Widget _crewDetails(Map<Object?, Object?> data) {
+    final crew = _detailRows(data['crew']);
+    if (crew.isEmpty) return const Text('No crew information available.');
+    final theme = Theme.of(context);
+    return Wrap(spacing: 24, runSpacing: 18, children: [
+      for (final person in crew)
+        SizedBox(width: 210, child: Row(children: [
+          ClipRRect(borderRadius: BorderRadius.circular(8),
+            child: SizedBox(width: 48, height: 64, child: _art(person['portrait_id']))),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_detailText(person['name']), style: theme.textTheme.titleSmall),
+            Text(_detailText(person['role']), style: theme.textTheme.bodySmall),
+          ])),
+        ])),
     ]);
   }
 
   void _details(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
     final details = _fetchDetails(item);
+    var selected = 0;
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (context) => Theme(
         data: theme,
-        child: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              SliverAppBar(
-                pinned: true,
-                expandedHeight: 420,
-                backgroundColor: theme.colorScheme.surface,
-                foregroundColor: Colors.white,
-                flexibleSpace: FlexibleSpaceBar(
-                  background: Stack(fit: StackFit.expand, children: [
-                    _art(item['backdrop_id'], backdrop: true),
-                    DecoratedBox(decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.black54, Colors.transparent,
-                          theme.colorScheme.surface],
-                        stops: const [0, 0.35, 1],
-                      ),
+        child: StatefulBuilder(builder: (context, setPageState) => Scaffold(
+          body: FutureBuilder<Map<Object?, Object?>>(
+            future: details,
+            builder: (context, snapshot) {
+              final data = snapshot.data ?? <Object?, Object?>{};
+              final runtime = data['runtime'];
+              final genres = data['genres'];
+              return CustomScrollView(slivers: [
+                SliverToBoxAdapter(child: LayoutBuilder(builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 760;
+                  return SizedBox(height: wide ? 490 : 490,
+                    child: Stack(fit: StackFit.expand, children: [
+                      _art(item['backdrop_id'], backdrop: true),
+                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                        begin: Alignment.centerLeft, end: Alignment.centerRight,
+                        colors: [theme.scaffoldBackgroundColor,
+                          theme.scaffoldBackgroundColor.withValues(alpha: .82),
+                          theme.scaffoldBackgroundColor.withValues(alpha: .08)],
+                        stops: const [0, .35, 1],
+                      ))),
+                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                        begin: Alignment.bottomCenter, end: Alignment.topCenter,
+                        colors: [theme.scaffoldBackgroundColor, Colors.transparent],
+                        stops: const [0, .42],
+                      ))),
+                      Positioned(top: 12, left: 16, child: IconButton(
+                        tooltip: 'Back', onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back))),
+                      Positioned(left: wide ? 40 : 24, right: 24, bottom: 32,
+                        child: Align(alignment: Alignment.centerLeft,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: wide ? constraints.maxWidth * .52 : constraints.maxWidth - 48),
+                            child: Column(mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(item['title']?.toString() ?? '',
+                                  maxLines: 3, overflow: TextOverflow.ellipsis,
+                                  style: (wide ? theme.textTheme.displayMedium : theme.textTheme.headlineMedium)
+                                    ?.copyWith(fontWeight: FontWeight.w800)),
+                                const SizedBox(height: 12),
+                                Wrap(spacing: 12, runSpacing: 6, children: [
+                                  Text(_metadata(item)),
+                                  if (runtime is int && runtime > 0) Text(_duration(runtime)),
+                                  if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
+                                ]),
+                                const SizedBox(height: 18),
+                                Text(_detailText(data['overview']).isNotEmpty
+                                  ? _detailText(data['overview']) : _detailText(item['overview']),
+                                  maxLines: wide ? 5 : 4, overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                              ]),
+                          ))),
+                    ]),
+                  );
+                })),
+                SliverToBoxAdapter(child: Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
+                      children: [
+                        for (final tab in const [(0, 'About'), (1, 'Cast'), (2, 'Crew'), (3, 'Similar titles')])
+                          InkWell(onTap: () => setPageState(() => selected = tab.$1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                              decoration: BoxDecoration(border: Border(bottom: BorderSide(
+                                color: selected == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
+                                width: 3))),
+                              child: Text(tab.$2, style: theme.textTheme.titleSmall),
+                            )),
+                      ],
                     )),
+                    const Divider(height: 1),
+                    const SizedBox(height: 24),
+                    if (snapshot.connectionState != ConnectionState.done)
+                      const LinearProgressIndicator()
+                    else if (snapshot.hasError)
+                      const Text('Additional metadata is temporarily unavailable.')
+                    else if (selected == 0) _aboutDetails(data, item)
+                    else if (selected == 1) _castShelf(_detailRows(data['cast']))
+                    else if (selected == 2) _crewDetails(data)
+                    else ...[
+                      _relatedShelf('Similar titles', _detailRows(data['similar'])),
+                      _relatedShelf('Recommendations', _detailRows(data['recommendations'])),
+                      if (_detailRows(data['similar']).isEmpty && _detailRows(data['recommendations']).isEmpty)
+                        const Text('No related titles available.'),
+                    ],
                   ]),
-                ),
-              ),
-              SliverToBoxAdapter(child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(item['title']?.toString() ?? '',
-                      style: theme.textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 12),
-                    Text(_metadata(item), style: theme.textTheme.titleMedium),
-                    const SizedBox(height: 24),
-                    Text('About', style: theme.textTheme.headlineSmall),
-                    const SizedBox(height: 12),
-                    Text(item['overview']?.toString() ?? '',
-                      style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
-                    FutureBuilder<Map<Object?, Object?>>(
-                      future: details,
-                      builder: (context, snapshot) {
-                        if (snapshot.connectionState != ConnectionState.done) {
-                          return const Padding(padding: EdgeInsets.symmetric(vertical: 24),
-                            child: LinearProgressIndicator());
-                        }
-                        if (snapshot.hasError || !snapshot.hasData) {
-                          return const Padding(padding: EdgeInsets.symmetric(vertical: 24),
-                            child: Text('Additional metadata is temporarily unavailable.'));
-                        }
-                        return _enrichedDetails(snapshot.data!);
-                      },
-                    ),
-                    const SizedBox(height: 32),
-                    const SizedBox(height: 24),
-                  ],
-                ),
-              )),
-            ],
+                )),
+              ]);
+            },
           ),
-        ),
+        )),
       ),
     ));
   }
