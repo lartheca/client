@@ -416,9 +416,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Widget _desktopSidebar(ThemeData theme) {
     Widget entry(String label, IconData icon, bool selected, VoidCallback action) {
       final colors = theme.colorScheme;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Semantics(selected: selected, child: Tooltip(message: label, child: Material(
+      final tile = Material(
           color: selected ? colors.primary.withValues(alpha: .16) : Colors.transparent,
           borderRadius: MediaDesign.panelCorners(theme),
           child: InkWell(
@@ -435,7 +433,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 ]),
             ),
           ),
-        ))),
+        );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Semantics(
+          selected: selected,
+          label: _compactSidebar ? label : null,
+          child: _compactSidebar ? Tooltip(message: label, child: tile) : tile,
+        ),
       );
     }
     return ColoredBox(color: theme.colorScheme.surface, child: Column(children: [
