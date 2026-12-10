@@ -259,7 +259,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final minHeight = MediaDesign.homeHero(
         constraints.maxWidth, MediaQuery.sizeOf(context).height);
       return ClipRRect(
-        borderRadius: BorderRadius.circular(MediaDesign.radius),
+        borderRadius: MediaDesign.panelCorners(theme),
         child: Stack(children: [
           Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
           const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
@@ -345,13 +345,13 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Widget _poster(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: MediaDesign.panelCorners(theme),
       onTap: () => _details(item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: MediaDesign.panelCorners(theme),
             child: Stack(fit: StackFit.expand, children: [
               _art(item['poster_id']),
               if (item['rating'] is num && (item['rating'] as num) > 0)
@@ -436,7 +436,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           return SizedBox(width: 112, child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(12),
+              ClipRRect(borderRadius: MediaDesign.panelCorners(theme),
                 child: SizedBox(width: 112, height: 142,
                   child: _art(person['portrait_id']))),
               const SizedBox(height: 8),
@@ -482,7 +482,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       ]);
       if (constraints.maxWidth < 500) return information;
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ClipRRect(borderRadius: BorderRadius.circular(10),
+        ClipRRect(borderRadius: MediaDesign.panelCorners(theme),
           child: SizedBox(width: 132, height: 198, child: _art(item['poster_id']))),
         const SizedBox(width: 28),
         Expanded(child: information),
