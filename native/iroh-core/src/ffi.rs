@@ -112,3 +112,16 @@ pub unsafe extern "C" fn lartheca_free(value: *mut c_char) {
         drop(unsafe { CString::from_raw(value) });
     }
 }
+
+/// # Safety
+ /// Handle must be live and calls serialized. Free the returned string once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lartheca_server_locator(handle: *mut Handle) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return ptr::null_mut();
+        };
+        CString::new(h.client.server_locator()).map_or(ptr::null_mut(), CString::into_raw)
+    }))
+    .unwrap_or(ptr::null_mut())
+}
