@@ -148,10 +148,7 @@ class ServerAppearance {
     }.toList();
   }
 
-  double get textScale {
-    final value = values['text_scale'];
-    return value is num ? value.toDouble().clamp(0.9, 1.3).toDouble() : 1;
-  }
+  double get textScale => number('text_scale', 1, 0.9, 1.3);
 
   Duration motionDuration(bool reduceMotion) => reduceMotion
       ? Duration.zero
@@ -217,15 +214,36 @@ class ServerAppearance {
       chipTheme: ChipThemeData(shape: shape),
     );
     final scaled = result.textTheme.apply(
-      fontSizeFactor: textScale,
       bodyColor: readable(background, text),
       displayColor: readable(background, text),
     );
+    // Some platform typography entries intentionally have no font size.
+    // Preserve inheritance instead of applying a factor to a null size.
+    TextStyle? resize(TextStyle? style, {bool customWeight = false}) {
+      if (style == null) return null;
+      final size = style.fontSize;
+      return style.copyWith(
+        fontSize: size == null ? null : size * textScale,
+        fontWeight: customWeight ? weight : null,
+      );
+    }
+
     return result.copyWith(textTheme: scaled.copyWith(
-      bodyMedium: scaled.bodyMedium?.copyWith(fontWeight: weight),
-      bodyLarge: scaled.bodyLarge?.copyWith(fontWeight: weight),
-      titleLarge: scaled.titleLarge?.copyWith(fontWeight: weight),
-      headlineMedium: scaled.headlineMedium?.copyWith(fontWeight: weight),
+      displayLarge: resize(scaled.displayLarge),
+      displayMedium: resize(scaled.displayMedium),
+      displaySmall: resize(scaled.displaySmall),
+      headlineLarge: resize(scaled.headlineLarge),
+      headlineMedium: resize(scaled.headlineMedium, customWeight: true),
+      headlineSmall: resize(scaled.headlineSmall),
+      titleLarge: resize(scaled.titleLarge, customWeight: true),
+      titleMedium: resize(scaled.titleMedium),
+      titleSmall: resize(scaled.titleSmall),
+      bodyLarge: resize(scaled.bodyLarge, customWeight: true),
+      bodyMedium: resize(scaled.bodyMedium, customWeight: true),
+      bodySmall: resize(scaled.bodySmall),
+      labelLarge: resize(scaled.labelLarge),
+      labelMedium: resize(scaled.labelMedium),
+      labelSmall: resize(scaled.labelSmall),
     ));
   }
 }
