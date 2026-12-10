@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/appearance/server_appearance.dart';
+import '../../core/appearance/appearance_assets.dart';
 
 class ThemeStudio extends StatefulWidget {
   const ThemeStudio({
@@ -28,6 +30,74 @@ class _ThemeStudioState extends State<ThemeStudio> {
   final _form = GlobalKey<FormState>();
   int _generation = 0;
   bool _publishing = false;
+  bool _uploading = false;
+  bool get _blocked => _publishing || _uploading;
+  late final _assets = AppearanceAssets(widget.transport, widget.session);
+  final Map<String, Uint8List> _images = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadImages();
+  }
+
+  Future<void> _loadImages() async {
+    for (final key in ['logo_asset', 'background_asset']) {
+      final id = _draft[key];
+      final bytes = await _assets.load(id);
+      if (!mounted) return;
+      if (bytes != null && id is String) setState(() => _images[id] = bytes);
+    }
+  }
+
+  Future<void> _importImage(String key) async {
+    if (_blocked) return;
+    setState(() { _uploading = true; _message = null; });
+    try {
+      final bytes = await widget.transport.pickAppearanceImage();
+      if (!mounted || bytes == null) return;
+      if (bytes.isEmpty || bytes.length > AppearanceAssets.maxBytes) {
+        setState(() => _message = 'Choose a PNG or JPEG up to 512 KiB.');
+        return;
+      }
+      final result = await widget.transport.request('POST', '/api/v1/appearance/assets',
+        body: jsonEncode({'data': base64Encode(bytes)}), session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final body = result['body'];
+      final id = body is Map ? body['id'] : null;
+      if (result['status'] != 201 || !AppearanceAssets.validId(id)) {
+        setState(() => _message = 'Image upload failed (HTTP ${result['status'] ?? 'unavailable'}).');
+        return;
+      }
+      final normalized = await _assets.load(id);
+      if (!mounted) return;
+      setState(() {
+        _draft[key] = id;
+        if (normalized != null) _images[id as String] = normalized;
+        _message = 'Image stored. Publish to apply it to connected clients.';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Unable to select or upload the image.');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Widget _imageField(String key, String label) {
+    final bytes = _images[_draft[key]];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label),
+      if (bytes != null) Image.memory(bytes, height: 100, fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const Text('Image unavailable')),
+      Wrap(spacing: 8, children: [
+        OutlinedButton.icon(onPressed: _blocked ? null : () => _importImage(key),
+          icon: const Icon(Icons.image_outlined), label: const Text('Choose image')),
+        TextButton(onPressed: _blocked || _draft[key] == null ? null : () => _change(key, null),
+          child: const Text('Remove')),
+      ]),
+      const SizedBox(height: 12),
+    ]);
+  }
   String? _message;
 
   static const _palettes = {
@@ -69,7 +139,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
   }
 
   Future<void> _publish() async {
-    if (_publishing || !(_form.currentState?.validate() ?? false)) return;
+    if (_blocked || !(_form.currentState?.validate() ?? false)) return;
     setState(() { _publishing = true; _message = null; });
     try {
       final result = await widget.transport.request(
@@ -102,7 +172,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
       child: TextFormField(
         key: ValueKey('$key-$_generation'),
         initialValue: _draft[key]?.toString() ?? '',
-        enabled: !_publishing,
+        enabled: !_blocked,
         maxLength: limit,
         decoration: InputDecoration(labelText: title, border: const OutlineInputBorder(),
           hintText: color ? '#RRGGBB (empty = default)' : null),
@@ -193,7 +263,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
       const SizedBox(width: 8),
       IconButton(
         tooltip: 'Choose $key color',
-        onPressed: _publishing ? null : () => _pickColor(key),
+        onPressed: _blocked ? null : () => _pickColor(key),
         icon: Container(width: 28, height: 28,
           decoration: BoxDecoration(
             color: ServerAppearance(_draft).color(key, const Color(0xFF8B83FF)),
@@ -212,7 +282,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
       'audiobooks': 'Audiobooks',
     };
     void move(int from, int to) {
-      if (_publishing || to < 0 || to >= order.length) return;
+      if (_blocked || to < 0 || to >= order.length) return;
       final next = List<String>.of(order);
       next.insert(to, next.removeAt(from));
       _change('universe_order', next);
@@ -226,14 +296,14 @@ class _ThemeStudioState extends State<ThemeStudio> {
         for (var i = 0; i < order.length; i++)
           ListTile(
             key: ValueKey(order[i]),
-            leading: _publishing ? const Icon(Icons.drag_handle) :
+            leading: _blocked ? const Icon(Icons.drag_handle) :
               ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle)),
             title: Text(labels[order[i]] ?? order[i]),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(tooltip: 'Move up', icon: const Icon(Icons.arrow_upward),
-                onPressed: _publishing || i == 0 ? null : () => move(i, i - 1)),
+                onPressed: _blocked || i == 0 ? null : () => move(i, i - 1)),
               IconButton(tooltip: 'Move down', icon: const Icon(Icons.arrow_downward),
-                onPressed: _publishing || i == order.length - 1 ? null : () => move(i, i + 1)),
+                onPressed: _blocked || i == order.length - 1 ? null : () => move(i, i + 1)),
             ]),
           ),
       ],
@@ -251,7 +321,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
             value: options.contains(value) ? value as String : fallback,
             isExpanded: true,
             items: [for (final option in options) DropdownMenuItem(value: option, child: Text(option))],
-            onChanged: _publishing ? null : (value) => _change(key, value),
+            onChanged: _blocked ? null : (value) => _change(key, value),
           ),
         ),
       ),
@@ -271,6 +341,9 @@ class _ThemeStudioState extends State<ThemeStudio> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (_images[_draft['logo_asset']] != null)
+                Image.memory(_images[_draft['logo_asset']]!, height: 48, alignment: Alignment.centerLeft,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
               Text(appearance.name, style: theme.textTheme.headlineSmall?.copyWith(
                 color: ServerAppearance.readable(theme.scaffoldBackgroundColor, theme.colorScheme.primary))),
               const SizedBox(height: 12),
@@ -286,9 +359,12 @@ class _ThemeStudioState extends State<ThemeStudio> {
                   }),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(color: theme.colorScheme.primaryContainer,
+                    image: _images[_draft['background_asset']] == null ? null : DecorationImage(
+                      image: MemoryImage(_images[_draft['background_asset']]!), fit: BoxFit.cover,
+                      colorFilter: const ColorFilter.mode(Colors.black54, BlendMode.darken)),
                     borderRadius: BorderRadius.circular(appearance.radius)),
                   child: Text(appearance.string('tagline', 'Your personal media collection'),
-                    style: theme.textTheme.titleLarge?.copyWith(color: theme.colorScheme.onPrimaryContainer)),
+                    style: theme.textTheme.titleLarge?.copyWith(color: _images[_draft['background_asset']] != null ? Colors.white : theme.colorScheme.onPrimaryContainer)),
                 ),
               FilledButton(onPressed: () {}, child: const Text('Button preview')),
               const SizedBox(height: 12),
@@ -308,7 +384,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         Text('Presets', style: Theme.of(context).textTheme.titleLarge),
         Wrap(spacing: 8, children: [
           for (final name in _palettes.keys)
-            ActionChip(label: Text(name), onPressed: _publishing ? null : () => _preset(name)),
+            ActionChip(label: Text(name), onPressed: _blocked ? null : () => _preset(name)),
         ]),
         const SizedBox(height: 20),
         Text('Identity', style: Theme.of(context).textTheme.titleLarge),
@@ -316,12 +392,16 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _text('name', 'Service name', 64, required: true),
         _text('tagline', 'Tagline', 160),
         _text('welcome_message', 'Profile welcome message', 240),
+        _imageField('logo_asset', 'Service logo'),
+        _imageField('background_asset', 'Streaming background'),
+        const Text('PNG/JPEG, maximum 512 KiB. Uploaded images are stored on the server; publishing activates them.'),
+        if (_uploading) const LinearProgressIndicator(),
         Text('Typography and profiles', style: Theme.of(context).textTheme.titleLarge),
         _choice('font_family', 'Font family', ['system', 'sans', 'serif', 'rounded', 'mono'], 'system'),
         _choice('font_weight', 'Font weight', ['regular', 'medium', 'bold'], 'regular'),
         Text('Text size: ${(ServerAppearance(_draft).textScale * 100).round()}%'),
         Slider(value: ServerAppearance(_draft).textScale, min: 0.9, max: 1.3, divisions: 8,
-          onChanged: _publishing ? null : (value) => _change('text_scale', value)),
+          onChanged: _blocked ? null : (value) => _change('text_scale', value)),
         _choice('avatar_shape', 'Profile avatar shape', ['square', 'rounded', 'circle'], 'rounded'),
         _choice('avatar_size', 'Profile avatar size', ['small', 'medium', 'large'], 'medium'),
         _choice('motion', 'Animation intensity', ['none', 'subtle', 'full'], 'subtle'),
@@ -340,7 +420,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         SwitchListTile(
           title: const Text('Show hero banner'),
           value: _draft['show_hero'] != false,
-          onChanged: _publishing ? null : (value) => _change('show_hero', value),
+          onChanged: _blocked ? null : (value) => _change('show_hero', value),
         ),
         _choice('hero_height', 'Hero height', ['small', 'medium', 'large'], 'medium'),
         const SizedBox(height: 16),
@@ -354,7 +434,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_publishing,
+    canPop: !_blocked,
     child: Scaffold(
       appBar: AppBar(title: const Text('Theme Studio')),
       body: ListView(
@@ -371,9 +451,9 @@ class _ThemeStudioState extends State<ThemeStudio> {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
-            OutlinedButton(onPressed: _publishing ? null : _reset, child: const Text('Reset draft')),
-            OutlinedButton(onPressed: _publishing ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
-            FilledButton(onPressed: _publishing ? null : _publish,
+            OutlinedButton(onPressed: _blocked ? null : _reset, child: const Text('Reset draft')),
+            OutlinedButton(onPressed: _blocked ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            FilledButton(onPressed: _blocked ? null : _publish,
               child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
           ]),
         ),
