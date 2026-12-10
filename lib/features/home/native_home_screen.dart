@@ -14,6 +14,7 @@ import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'discovery_panel.dart';
+import 'libraries_panel.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
 
@@ -476,6 +477,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         for (final index in _visibleUniverses)
           entry(_universeLabel(index), _universes[index].$2,
             _tab == 0 && _universe == index, () => _selectUniverse(index)),
+        entry(_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined,
+          _tab == 5, () => _openArea(5)),
       ])),
       const Divider(indent: 12, endIndent: 12, height: 24),
       entry(_accountLabel('Account settings', 'Réglages du compte'),
@@ -1334,9 +1337,16 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       (_accountLabel('Metadata providers', 'Métadonnées'), Icons.storage_outlined),
       (_accountLabel('External integrations', 'Intégrations'), Icons.extension_outlined),
       (_accountLabel('About', 'À propos'), Icons.info_outline),
+      (_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
     ];
     Widget content;
-    if (_adminSection == 1) {
+    if (_adminSection == 8) {
+      content = LibrariesPanel(
+        key: ValueKey('admin-libraries-${widget.unlock}'),
+        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+        language: _appearance.string('default_language', 'en'), admin: true,
+      );
+    } else if (_adminSection == 1) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text('Managed devices', style: theme.textTheme.headlineSmall)),
@@ -1559,6 +1569,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Widget _navigation({required bool vertical}) {
     final entries = [
       (0, _accountLabel('Media', 'Médias'), Icons.play_circle_outline),
+      (5, _accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
       (1, _accountLabel('Account', 'Compte'), Icons.person_outline),
     ];
     final children = [
@@ -1600,6 +1611,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           1 => _account(theme),
           2 when _authorized => _administration(theme),
           4 => _notifications(theme),
+          5 => ListView(
+            padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
+            children: [LibrariesPanel(
+              key: ValueKey('profile-libraries-${widget.unlock}'),
+              transport: widget.transport, session: widget.session, unlock: widget.unlock,
+              language: _appearance.string('default_language', 'en'),
+            )],
+          ),
           _ => _streaming(theme, sidebar: placement == 'left'),
         };
         return Scaffold(
@@ -1680,14 +1699,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               ),
             ],
           ),
-          body: placement == 'left' && _tab == 0
+          body: placement == 'left' && (_tab == 0 || _tab == 5)
             ? Row(children: [
                 SizedBox(width: _compactSidebar ? 72 : 224, child: _desktopSidebar(theme)),
                 const VerticalDivider(width: 1),
                 Expanded(child: page),
               ])
             : Column(children: [
-                if (placement != 'bottom' && _tab == 0) _navigation(vertical: false),
+                if (placement != 'bottom' && (_tab == 0 || _tab == 5)) _navigation(vertical: false),
                 Expanded(child: page),
                 if (placement == 'bottom' && _tab != 2)
                   SafeArea(top: false, child: _navigation(vertical: false)),
