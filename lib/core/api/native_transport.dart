@@ -1,4 +1,6 @@
-import 'package:flutter/services.dart';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show MethodChannel;
 
 /// The native implementation owns the device identity and connection.
 /// Never persist or log ticket, session, unlock or response values here.
@@ -6,6 +8,9 @@ class NativeTransport {
   const NativeTransport();
 
   static const _channel = MethodChannel('lartheca/iroh');
+
+  Future<Uint8List?> pickAppearanceImage() =>
+      _channel.invokeMethod<Uint8List>('pickAppearanceImage');
 
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
