@@ -18,8 +18,16 @@ abstract final class MediaDesign {
   static const episodeRatio = 16 / 9;
 
   static double pageInset(double width) => width >= desktop ? space6 : space5;
-  static double homeHero(double width, double height) =>
-      (width * .34).clamp(240.0, (height * .40).clamp(240.0, 360.0)).toDouble();
+  static double homeHero(double width, double height, {String size = 'medium'}) {
+    final base = (width * .34)
+      .clamp(240.0, (height * .40).clamp(240.0, 360.0)).toDouble();
+    final factor = switch (size) {
+      'small' => .8,
+      'large' => 1.2,
+      _ => 1.0,
+    };
+    return (base * factor).clamp(200.0, 432.0).toDouble();
+  }
   static Duration motion(BuildContext context) => MediaQuery.disableAnimationsOf(context)
       ? Duration.zero : const Duration(milliseconds: 180);
 
