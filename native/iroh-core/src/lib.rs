@@ -216,7 +216,7 @@ fn parse_response(bytes: &[u8]) -> anyhow::Result<ApiResponse> {
     let body = if body.is_empty() {
         serde_json::Value::Null
     } else {
-        serde_json::from_slice(body)?
+        serde_json::from_slice(body).unwrap_or(serde_json::Value::Null)
     };
     Ok(ApiResponse { status, body })
 }
