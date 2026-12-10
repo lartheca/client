@@ -69,7 +69,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
       final data = response['body'];
       setState(() {
         if (method == 'GET' && response['status'] == 200 &&
-            data is Map<String, Object?> && data['configured'] is bool) {
+            data is Map<Object?, Object?> && data['configured'] is bool) {
           _configured = data['configured'] as bool;
         } else if (method != 'GET' && response['status'] == 204) {
           _configured = method == 'PUT';
