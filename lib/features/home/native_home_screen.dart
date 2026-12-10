@@ -12,6 +12,7 @@ import 'profile_avatars.dart';
 import 'create_profile_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
+import 'discovery_panel.dart';
 import 'package:flutter/services.dart';
 
 class NativeHomeScreen extends StatefulWidget {
@@ -296,6 +297,17 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       Text('Your library', style: theme.textTheme.titleLarge),
       const SizedBox(height: 12),
       const Text('The media catalog is not connected yet. No sample titles are displayed.'),
+      if (_universe <= 2) ...[
+        const SizedBox(height: 28),
+        DiscoveryPanel(
+          key: ValueKey('discovery-$_universe-${_appearance.string('default_language', 'en')}'),
+          transport: widget.transport,
+          session: widget.session,
+          unlock: widget.unlock,
+          kind: _universe == 2 ? 'series' : 'movie',
+          language: _appearance.string('default_language', 'en'),
+        ),
+      ],
     ],
   );
 
