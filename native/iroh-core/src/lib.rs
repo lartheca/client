@@ -1,5 +1,7 @@
-//! Native client transport. No credentials are logged or stored by this crate.
+//! Native client transport. No credentials are logged or persisted by this crate.
 use std::sync::Arc;
+
+mod ffi;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -41,10 +43,11 @@ impl Ticket for PairingTicket {
 }
 
 /// A live authenticated transport. The caller supplies the device key from
-/// secure platform storage. The ticket secret is not retained here.
+/// secure platform storage. The ticket secret is held in memory for redemption only.
 pub struct Client {
     endpoint: Endpoint,
     address: EndpointAddr,
+    setup_token: Option<String>,
 }
 
 impl Client {
@@ -67,7 +70,7 @@ impl Client {
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .bind()
             .await?;
-        let client = Self { endpoint, address: addr };
+        let client = Self { endpoint, address: addr, setup_token: token };
         if let Err(err) = client.health().await {
             client.close().await;
             return Err(err);
@@ -76,26 +79,86 @@ impl Client {
     }
 
     pub async fn health(&self) -> anyhow::Result<()> {
+        let response = self.request("GET", "/api/v1/health", "", "", "").await?;
+        if response.status != 200 {
+            bail!("server health check failed");
+        }
+        Ok(())
+    }
+
+    /// JSON control-plane requests only. Streaming uses a separate interface.
+    pub async fn request(
+        &self, method: &str, path: &str, body: &str, session: &str, unlock: &str,
+    ) -> anyhow::Result<ApiResponse> {
+        if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE")
+            || !path.starts_with("/api/v1/")
+            || path.len() > 2048
+            || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
+            || body.len() > 8192
+            || ![session, unlock].iter().all(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+        {
+            bail!("invalid API request");
+        }
         tokio::time::timeout(Duration::from_secs(30), async {
             let conn = self.endpoint.connect(self.address.clone(), b"lartheca/1").await?;
             let (mut send, mut recv) = conn.open_bi().await?;
-            send.write_all(
-                b"GET /api/v1/health HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\n\r\n",
-            )
-            .await?;
-            send.finish()?;
-            let response = recv.read_to_end(64 * 1024).await?;
-            let text = std::str::from_utf8(&response)?;
-            if !text.lines().next().unwrap_or("").starts_with("HTTP/1.1 200 ") {
-                bail!("server health check failed");
+            let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len());
+            if !session.is_empty() {
+                head += &format!("Authorization: Bearer {session}\r\n");
             }
-            Ok(())
-        })
-        .await
-        .context("health timeout")?
+            if !unlock.is_empty() {
+                head += &format!("X-Lartheca-Profile-Unlock: {unlock}\r\n");
+            }
+            head += "\r\n";
+            send.write_all(head.as_bytes()).await?;
+            send.write_all(body.as_bytes()).await?;
+            send.finish()?;
+            let response = recv.read_to_end(1024 * 1024).await?;
+            parse_response(&response)
+        }).await.context("API timeout")?
+    }
+
+    /// Inject the bootstrap or invitation token in memory, never into logs.
+    pub async fn redeem(&self, path: &str, body: &str) -> anyhow::Result<ApiResponse> {
+        if !matches!(path, "/api/v1/setup" | "/api/v1/tickets/redeem" | "/api/v1/invitations/redeem") {
+            bail!("invalid redemption path");
+        }
+        let mut value: serde_json::Value = serde_json::from_str(body)?;
+        let object = value.as_object_mut().context("expected JSON object")?;
+        object.insert("token".into(), self.setup_token.as_ref().context("missing setup token")?.clone().into());
+        self.request("POST", path, &value.to_string(), "", "").await
     }
 
     pub async fn close(self) {
         self.endpoint.close().await;
     }
+}
+
+#[derive(Serialize)]
+pub struct ApiResponse {
+    pub status: u16,
+    pub body: serde_json::Value,
+}
+
+fn parse_response(bytes: &[u8]) -> anyhow::Result<ApiResponse> {
+    let split = bytes.windows(4).position(|w| w == b"\r\n\r\n").context("invalid HTTP response")?;
+    let head = std::str::from_utf8(&bytes[..split])?;
+    let mut lines = head.split("\r\n");
+    let status = lines.next().context("missing status")?.split_whitespace().nth(1).context("missing status")?.parse::<u16>()?;
+    let mut body = &bytes[split + 4..];
+    let mut decoded = Vec::new();
+    if lines.any(|line| line.split_once(':').is_some_and(|(k,v)| k.eq_ignore_ascii_case("transfer-encoding") && v.trim().eq_ignore_ascii_case("chunked"))) {
+        loop {
+            let end = body.windows(2).position(|w| w == b"\r\n").context("invalid chunk")?;
+            let size = usize::from_str_radix(std::str::from_utf8(&body[..end])?.split(';').next().unwrap_or(""), 16)?;
+            body = &body[end+2..];
+            if size == 0 { break; }
+            if size > body.len().saturating_sub(2) || &body[size..size+2] != b"\r\n" { bail!("invalid chunk"); }
+            decoded.extend_from_slice(&body[..size]);
+            body = &body[size+2..];
+        }
+        body = &decoded;
+    }
+    let body = if body.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(body)? };
+    Ok(ApiResponse { status, body })
 }
