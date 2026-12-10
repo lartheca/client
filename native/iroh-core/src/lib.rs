@@ -174,7 +174,14 @@ impl Client {
         // Completion re-hashes the full file on the server; allow a longer
         // bounded request while leaving normal control-plane timeouts unchanged.
         let timeout = if method == "POST" && path.starts_with("/api/v1/admin/uploads/")
-            && path.ends_with("/complete") { 600 } else { 30 };
+            && path.ends_with("/complete") {
+            600
+        } else if method == "POST" && path.starts_with("/api/v1/admin/libraries/")
+            && path.ends_with("/scan") {
+            150
+        } else {
+            30
+        };
         tokio::time::timeout(Duration::from_secs(timeout), async {
             let conn = self.endpoint.connect(self.address.clone(), b"lartheca/1").await?;
             let (mut send, mut recv) = conn.open_bi().await?;
