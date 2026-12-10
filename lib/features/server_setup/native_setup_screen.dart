@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../core/api/native_transport.dart';
 import '../../core/appearance/server_appearance.dart';
 import '../home/native_home_screen.dart';
+import '../home/profile_avatars.dart';
 
 class NativeSetupScreen extends StatefulWidget {
   const NativeSetupScreen({super.key, this.transport = const NativeTransport()});
@@ -42,6 +43,25 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _restore();
     });
+  }
+
+  Future<void> _refreshProfiles(String session) async {
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profiles', session: session);
+      if (!mounted || _session != session || _unlock != null) return;
+      final body = result['body'];
+      if (result['status'] == 200 && body is List) {
+        setState(() {
+          _profiles = body.whereType<Map>().map((p) => Map<String, Object?>.from(p)).toList();
+          if (!_profiles.any((p) => p['id'] == _selected)) {
+            _selected = null;
+            _pin.clear();
+          }
+        });
+      }
+    } catch (_) {
+      // Retain the last directory if the server is temporarily unreachable.
+    }
   }
 
   Future<void> _refreshAppearance(String session) async {
@@ -295,6 +315,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     final id = profile['id'] as String;
     final name = profile['name']?.toString() ?? 'Profile';
     final selected = _selected == id;
+    final avatarColor = ProfileAvatars.color(profile['avatar']);
     final colors = _appearance.theme(Theme.of(context)).colorScheme;
     return SizedBox(
       width: _appearance.avatarSize + 12,
@@ -315,7 +336,8 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                 height: _appearance.avatarSize,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(colors: [
-                    colors.primaryContainer, colors.tertiaryContainer,
+                    avatarColor ?? colors.primaryContainer,
+                    avatarColor == null ? colors.tertiaryContainer : Color.lerp(avatarColor, Colors.black, 0.18)!,
                   ], begin: Alignment.topLeft, end: Alignment.bottomRight),
                   borderRadius: BorderRadius.circular(_appearance.avatarRadius),
                   border: Border.all(
@@ -326,10 +348,12 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    Text(name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase(),
-                      style: _appearance.theme(Theme.of(context)).textTheme.displaySmall?.copyWith(color: colors.onPrimaryContainer)),
+                    Text(ProfileAvatars.symbol(profile['avatar'], name),
+                      style: TextStyle(fontSize: _appearance.avatarSize * 0.46,
+                        color: avatarColor == null ? colors.onPrimaryContainer : Colors.white)),
                     if (profile['pin_required'] == true)
-                      const Positioned(right: 10, bottom: 10, child: Icon(Icons.lock_outline, size: 18)),
+                      Positioned(right: 10, bottom: 10, child: Icon(Icons.lock_outline, size: 18,
+                        color: avatarColor == null ? colors.onPrimaryContainer : Colors.white)),
                   ],
                 ),
               ),
@@ -371,6 +395,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         onLock: () {
           setState(() { _unlock = null; _selected = null; });
           _refreshAppearance(session);
+          _refreshProfiles(session);
         },
         onSignOut: _logout,
       );
