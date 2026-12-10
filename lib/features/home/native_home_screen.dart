@@ -139,12 +139,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (var i = 0; i < _universes.length; i++)
+          for (final key in _appearance.universeOrder)
             ChoiceChip(
-              avatar: Icon(_universes[i].$2, size: 18),
-              label: Text(_universes[i].$1),
-              selected: _universe == i,
-              onSelected: (_) => setState(() => _universe = i),
+              avatar: Icon(_universes[ServerAppearance.universeKeys.indexOf(key)].$2, size: 18),
+              label: Text(_universes[ServerAppearance.universeKeys.indexOf(key)].$1),
+              selected: _universe == ServerAppearance.universeKeys.indexOf(key),
+              onSelected: (_) => setState(() => _universe = ServerAppearance.universeKeys.indexOf(key)),
             ),
         ],
       ),
@@ -178,10 +178,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     ],
   );
 
-  Widget _account() => ListView(
+  Widget _account(ThemeData theme) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      Text('Account settings', style: Theme.of(context).textTheme.headlineMedium),
+      Text('Account settings', style: theme.textTheme.headlineMedium),
       const SizedBox(height: 16),
       ListTile(leading: const Icon(Icons.person_outline), title: Text(widget.profileName), subtitle: Text(widget.email)),
       ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
@@ -209,10 +209,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
-  Widget _administration() => ListView(
+  Widget _administration(ThemeData theme) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      Text('Server administration', style: Theme.of(context).textTheme.headlineMedium),
+      Text('Server administration', style: theme.textTheme.headlineMedium),
       const SizedBox(height: 16),
       ListTile(
         leading: const Icon(Icons.palette_outlined),
@@ -223,7 +223,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ),
       const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('Connected via iroh')),
       Row(children: [
-        Expanded(child: Text('Managed devices', style: Theme.of(context).textTheme.titleLarge)),
+        Expanded(child: Text('Managed devices', style: theme.textTheme.titleLarge)),
         IconButton(onPressed: _loading ? null : _loadDevices, icon: const Icon(Icons.refresh), tooltip: 'Refresh devices'),
       ]),
       if (_loading) const LinearProgressIndicator(),
@@ -274,8 +274,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         final placement = preferred == 'adaptive' ? (narrow ? 'bottom' : 'top') :
             preferred == 'left' && narrow ? 'bottom' : preferred;
         final page = switch (_tab) {
-          1 => _account(),
-          2 when _authorized => _administration(),
+          1 => _account(theme),
+          2 when _authorized => _administration(theme),
           _ => _streaming(theme),
         };
         return Scaffold(
