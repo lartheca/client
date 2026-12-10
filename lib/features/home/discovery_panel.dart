@@ -43,6 +43,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   bool _busy = false;
   int _page = 1;
   int _totalPages = 1;
+  int _featuredIndex = 0;
+  bool _browseAll = false;
+  bool get _shelfMode => widget.showHero && !_browseAll && _query.isEmpty;
 
   @override
   void initState() {
@@ -61,7 +64,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   void _maybeLoadMore() {
     final scroll = widget.scrollController;
-    if (!mounted || scroll == null || !scroll.hasClients || _busy ||
+    if (_shelfMode || !mounted || scroll == null || !scroll.hasClients || _busy ||
         _error != null || _debounce?.isActive == true || _queued ||
         _items.isEmpty || _page >= _totalPages) return;
     if (scroll.position.extentAfter < 700) {
@@ -87,6 +90,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         _items = [];
         _page = 1;
         _totalPages = 1;
+        _featuredIndex = 0;
       }
     });
     try {
@@ -220,40 +224,76 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   Widget _featured(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: AspectRatio(
-        aspectRatio: 2.0,
-        child: Stack(fit: StackFit.expand, children: [
-          _art(item['backdrop_id'], backdrop: true),
-          const DecoratedBox(decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.centerRight, end: Alignment.centerLeft,
-              colors: [Colors.transparent, Colors.black87],
-            ),
-          )),
-          Positioned.fill(child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Align(alignment: Alignment.bottomLeft, child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Column(mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('FEATURED', style: TextStyle(color: Colors.white70)),
-                  const SizedBox(height: 8),
-                  Text(item['title']?.toString() ?? '', maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(onPressed: () => _details(item),
-                    icon: const Icon(Icons.info_outline),
-                    label: const Text('View details')),
-                ]),
+    final count = _items.length.clamp(1, 5).toInt();
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 700;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: wide ? (constraints.maxWidth * .42).clamp(340, 540).toDouble() : 360,
+          child: Stack(fit: StackFit.expand, children: [
+            _art(item['backdrop_id'], backdrop: true),
+            const DecoratedBox(decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [Colors.black, Color(0xB3000000), Color(0x00000000)],
+                stops: [0, .35, 1]),
             )),
-          )),
-        ]),
-      ),
-    );
+            const DecoratedBox(decoration: BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [Color(0xCC000000), Colors.transparent],
+                stops: [0, .65]),
+            )),
+            Positioned(left: 30, right: 30, bottom: 52,
+              child: Align(alignment: Alignment.centerLeft, child: SizedBox(
+                width: wide ? constraints.maxWidth * .46 : constraints.maxWidth - 60,
+                child: Column(mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('FEATURED', style: TextStyle(color: Colors.white70,
+                      letterSpacing: 2, fontSize: 11, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 10),
+                    Text(item['title']?.toString() ?? '', maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: (wide ? theme.textTheme.displaySmall : theme.textTheme.headlineSmall)
+                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 8),
+                    Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
+                    const SizedBox(height: 12),
+                    Text(item['overview']?.toString() ?? '', maxLines: wide ? 3 : 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, height: 1.4)),
+                    const SizedBox(height: 18),
+                    FilledButton.icon(onPressed: () => _details(item),
+                      icon: const Icon(Icons.info_outline),
+                      label: const Text('View details')),
+                  ]),
+              ))),
+            if (count > 1) Positioned(right: 12, top: 12, child: Row(children: [
+              IconButton(tooltip: 'Previous featured title',
+                color: Colors.white, onPressed: () => setState(() {
+                  _featuredIndex = (_featuredIndex + count - 1) % count;
+                }), icon: const Icon(Icons.chevron_left)),
+              IconButton(tooltip: 'Next featured title',
+                color: Colors.white, onPressed: () => setState(() {
+                  _featuredIndex = (_featuredIndex + 1) % count;
+                }), icon: const Icon(Icons.chevron_right)),
+            ])),
+            Positioned(bottom: 14, left: 0, right: 0,
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                for (var index = 0; index < count; index++)
+                  Padding(padding: const EdgeInsets.all(4), child: InkWell(
+                    onTap: () => setState(() => _featuredIndex = index),
+                    child: Container(width: index == _featuredIndex ? 18 : 6,
+                      height: 6, decoration: BoxDecoration(
+                        color: index == _featuredIndex ? Colors.white : Colors.white38,
+                        borderRadius: BorderRadius.circular(4))),
+                  )),
+              ])),
+          ]),
+        ),
+      );
+    });
   }
 
   Widget _poster(Map<Object?, Object?> item) {
@@ -539,16 +579,28 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             child: const Text('Retry'),
           )),
         ],
-        if (widget.showHero && _query.isEmpty && _items.isNotEmpty) ...[
-          _featured(_items.first),
+        if (_shelfMode && _items.isNotEmpty) ...[
+          _featured(_items[_featuredIndex.clamp(0, _items.length - 1).toInt()]),
           const SizedBox(height: 24),
         ],
-        Text(_query.isEmpty ? 'Popular now' : 'Search results',
-          style: theme.textTheme.titleMedium),
+        Row(children: [
+          Expanded(child: Text(_query.isEmpty ? 'Popular now' : 'Search results',
+            style: theme.textTheme.titleLarge)),
+          if (widget.showHero && _query.isEmpty)
+            TextButton(onPressed: () => setState(() => _browseAll = !_browseAll),
+              child: Text(_browseAll ? 'Back to home' : 'View all')),
+        ]),
         const SizedBox(height: 8),
         if (!_busy && _error == null && _items.isEmpty)
           const Text('No titles found.'),
-        LayoutBuilder(builder: (context, constraints) {
+        if (_shelfMode)
+          SizedBox(height: 290, child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (_, index) => SizedBox(width: 148, child: _poster(_items[index])),
+          ))
+        else LayoutBuilder(builder: (context, constraints) {
           final columns = (constraints.maxWidth / 172).floor().clamp(2, 8).toInt();
           final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
           return GridView.builder(
@@ -564,7 +616,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             itemBuilder: (context, index) => _poster(_items[index]),
           );
         }),
-        if (_page < _totalPages && _items.isNotEmpty)
+        if (!_shelfMode && _page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
             child: const Text('Load more')),
         const SizedBox(height: 12),
