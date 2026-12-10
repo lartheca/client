@@ -111,3 +111,103 @@ class MediaStatus extends StatelessWidget {
     ]),
   );
 }
+
+/// Common shell for personal settings and server administration. The caller
+/// supplies the allowed destinations and their handlers; this widget does not
+/// grant access or apply its own theme.
+class MediaSettingsLayout extends StatelessWidget {
+  const MediaSettingsLayout({
+    super.key,
+    required this.title,
+    required this.sections,
+    required this.selected,
+    required this.onSelected,
+    required this.content,
+    this.showSectionTitle = true,
+  });
+
+  final String title;
+  final List<(String, IconData)> sections;
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final Widget content;
+  final bool showSectionTitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final panel = ListView(
+        padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)),
+        children: [
+          if (!wide) ...[
+            Text(title, style: theme.textTheme.titleLarge),
+            const SizedBox(height: MediaDesign.space4),
+            DropdownButton<int>(
+              value: selected,
+              isExpanded: true,
+              items: [
+                for (var index = 0; index < sections.length; index++)
+                  DropdownMenuItem(
+                    value: index,
+                    child: Text(sections[index].$1),
+                  ),
+              ],
+              onChanged: (index) {
+                if (index != null) onSelected(index);
+              },
+            ),
+            const SizedBox(height: MediaDesign.space5),
+          ],
+          if (showSectionTitle) ...[
+            Text(sections[selected].$1, style: theme.textTheme.headlineSmall),
+            const SizedBox(height: MediaDesign.space6),
+          ],
+          Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: SizedBox(width: double.infinity, child: content),
+            ),
+          ),
+        ],
+      );
+      if (!wide) return panel;
+      return Row(children: [
+        SizedBox(
+          width: 224,
+          child: ColoredBox(
+            color: colors.surface,
+            child: ListView(
+              padding: const EdgeInsets.all(MediaDesign.space4),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(MediaDesign.space4),
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+                for (var index = 0; index < sections.length; index++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MediaDesign.space2),
+                    child: ListTile(
+                      selected: index == selected,
+                      selectedTileColor: colors.primary.withValues(alpha: .12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(MediaDesign.radius),
+                      ),
+                      leading: Icon(sections[index].$2),
+                      title: Text(sections[index].$1),
+                      onTap: () => onSelected(index),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: panel),
+      ]);
+    });
+  }
+}
