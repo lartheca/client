@@ -125,6 +125,121 @@ class _ThemeStudioState extends State<ThemeStudio> {
     );
   }
 
+  Future<void> _pickColor(String key) async {
+    final initial = ServerAppearance(_draft).color(key, const Color(0xFF8B83FF));
+    var hsv = HSVColor.fromColor(initial);
+    final selected = await showDialog<Color>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, update) =>
+        AlertDialog(
+          title: Text('Choose $key color'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(height: 64, color: hsv.toColor()),
+                const Text('Hue'),
+                Slider(value: hsv.hue, max: 360,
+                  onChanged: (value) => update(() => hsv = hsv.withHue(value))),
+                const Text('Saturation'),
+                Slider(value: hsv.saturation,
+                  onChanged: (value) => update(() => hsv = hsv.withSaturation(value))),
+                const Text('Brightness'),
+                Slider(value: hsv.value,
+                  onChanged: (value) => update(() => hsv = hsv.withValue(value))),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final color in [
+                    Colors.red, Colors.orange, Colors.amber, Colors.green,
+                    Colors.teal, Colors.blue, Colors.indigo, Colors.purple,
+                    Colors.pink, Colors.white, Colors.black,
+                  ])
+                    Semantics(
+                      button: true,
+                      label: 'Color swatch',
+                      child: InkWell(
+                        onTap: () => update(() => hsv = HSVColor.fromColor(color)),
+                        child: Container(width: 32, height: 32,
+                          decoration: BoxDecoration(color: color,
+                            border: Border.all(color: Theme.of(context).colorScheme.outline),
+                            borderRadius: BorderRadius.circular(6))),
+                      ),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, hsv.toColor()),
+              child: const Text('Use color')),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final hex = (selected.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+    setState(() {
+      _draft[key] = '#$hex';
+      _generation++;
+      _message = null;
+    });
+  }
+
+  Widget _colorField(String key) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(child: _text(key, key, 7, color: true)),
+      const SizedBox(width: 8),
+      IconButton(
+        tooltip: 'Choose $key color',
+        onPressed: _publishing ? null : () => _pickColor(key),
+        icon: Container(width: 28, height: 28,
+          decoration: BoxDecoration(
+            color: ServerAppearance(_draft).color(key, const Color(0xFF8B83FF)),
+            border: Border.all(color: Theme.of(context).colorScheme.outline),
+            borderRadius: BorderRadius.circular(6),
+          )),
+      ),
+    ],
+  );
+
+  Widget _universeEditor() {
+    final order = ServerAppearance(_draft).universeOrder;
+    const labels = {
+      'home': 'For you', 'movies': 'Movies', 'series': 'Series',
+      'music': 'Music', 'books': 'Books', 'comics': 'Comics & manga',
+      'audiobooks': 'Audiobooks',
+    };
+    void move(int from, int to) {
+      if (_publishing || to < 0 || to >= order.length) return;
+      final next = List<String>.of(order);
+      next.insert(to, next.removeAt(from));
+      _change('universe_order', next);
+    }
+    return ReorderableListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      onReorder: (from, to) => move(from, to > from ? to - 1 : to),
+      children: [
+        for (var i = 0; i < order.length; i++)
+          ListTile(
+            key: ValueKey(order[i]),
+            leading: _publishing ? const Icon(Icons.drag_handle) :
+              ReorderableDragStartListener(index: i, child: const Icon(Icons.drag_handle)),
+            title: Text(labels[order[i]] ?? order[i]),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip: 'Move up', icon: const Icon(Icons.arrow_upward),
+                onPressed: _publishing || i == 0 ? null : () => move(i, i - 1)),
+              IconButton(tooltip: 'Move down', icon: const Icon(Icons.arrow_downward),
+                onPressed: _publishing || i == order.length - 1 ? null : () => move(i, i + 1)),
+            ]),
+          ),
+      ],
+    );
+  }
+
   Widget _choice(String key, String label, List<String> options, String fallback) {
     final value = _draft[key];
     return Padding(
@@ -213,7 +328,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         Text('Colors', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
-          _text(key, key, 7, color: true),
+          _colorField(key),
         _choice('theme_mode', 'Theme mode', ['dark', 'light', 'system'], 'dark'),
         Text('Navigation and buttons', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
@@ -228,6 +343,10 @@ class _ThemeStudioState extends State<ThemeStudio> {
           onChanged: _publishing ? null : (value) => _change('show_hero', value),
         ),
         _choice('hero_height', 'Hero height', ['small', 'medium', 'large'], 'medium'),
+        const SizedBox(height: 16),
+        Text('Universe order', style: Theme.of(context).textTheme.titleLarge),
+        const Text('Drag categories or use the arrows to change their order on connected clients.'),
+        _universeEditor(),
         if (_message != null) Padding(padding: const EdgeInsets.all(12), child: Text(_message!)),
       ],
     ),
