@@ -32,6 +32,46 @@ class ServerAppearance {
     return Color(0xFF000000 | int.parse(value.substring(1), radix: 16));
   }
 
+  double number(String key, double fallback, double min, double max) {
+    final value = values[key];
+    return value is num && value.isFinite
+        ? value.toDouble().clamp(min, max).toDouble()
+        : fallback;
+  }
+
+  double get logoWidth => number('logo_width', 72, 32, 160);
+  double get logoHeight => number('logo_height', 36, 20, 56);
+  double get backgroundDimming => number('background_dimming', 0.65, 0.55, 0.95);
+
+  MainAxisAlignment get logoAlignment => switch (string('logo_alignment', 'start')) {
+    'center' => MainAxisAlignment.center,
+    'end' => MainAxisAlignment.end,
+    _ => MainAxisAlignment.start,
+  };
+
+  BoxFit get backgroundFit => switch (string('background_fit', 'cover')) {
+    'contain' => BoxFit.contain,
+    'fill' => BoxFit.fill,
+    _ => BoxFit.cover,
+  };
+
+  Alignment get backgroundAlignment => switch (string('background_alignment', 'center')) {
+    'top' => Alignment.topCenter,
+    'bottom' => Alignment.bottomCenter,
+    'left' => Alignment.centerLeft,
+    'right' => Alignment.centerRight,
+    _ => Alignment.center,
+  };
+
+  DecorationImage backgroundImage(ImageProvider image) => DecorationImage(
+    image: image,
+    fit: backgroundFit,
+    alignment: backgroundAlignment,
+    colorFilter: ColorFilter.mode(
+      Colors.black.withValues(alpha: backgroundDimming), BlendMode.srcOver,
+    ),
+  );
+
   String get name => string('name', 'Lartheca');
   double get radius => switch (string('button_shape', 'rounded')) {
     'square' => 0, 'pill' => 32, _ => 12,
