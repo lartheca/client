@@ -48,6 +48,7 @@ pub struct Client {
     endpoint: Endpoint,
     address: EndpointAddr,
     setup_token: Option<String>,
+    purpose: Purpose,
 }
 
 impl Client {
@@ -79,6 +80,7 @@ impl Client {
             endpoint,
             address: addr,
             setup_token: token,
+            purpose,
         };
         if let Err(err) = client.health().await {
             client.close().await;
@@ -152,10 +154,11 @@ impl Client {
     }
 
     /// Inject the bootstrap or invitation token in memory, never into logs.
-    pub async fn redeem(&self, path: &str, body: &str) -> anyhow::Result<ApiResponse> {
-        if !matches!(
-            path,
-            "/api/v1/setup" | "/api/v1/tickets/redeem" | "/api/v1/invitations/redeem"
+    pub async fn redeem(&mut self, path: &str, body: &str) -> anyhow::Result<ApiResponse> {
+        if !matches!((self.purpose, path),
+            (Purpose::Bootstrap, "/api/v1/setup")
+            | (Purpose::Device, "/api/v1/tickets/redeem")
+            | (Purpose::Invite, "/api/v1/invitations/redeem")
         ) {
             bail!("invalid redemption path");
         }
@@ -169,7 +172,12 @@ impl Client {
                 .clone()
                 .into(),
         );
-        self.request("POST", path, &value.to_string(), "", "").await
+        let response = self.request("POST", path, &value.to_string(), "", "").await?;
+        if matches!((self.purpose, response.status), (Purpose::Bootstrap | Purpose::Invite, 201) | (Purpose::Device, 200)) {
+            self.setup_token = None;
+            self.purpose = Purpose::Server;
+        }
+        Ok(response)
     }
 
     pub async fn close(self) {
