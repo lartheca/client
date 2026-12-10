@@ -1,4 +1,5 @@
 import Cocoa
+import CryptoKit
 import AppIntents
 import UniformTypeIdentifiers
 import FlutterMacOS
@@ -9,6 +10,7 @@ import Darwin
 private final class NativeTransport: @unchecked Sendable {
   typealias Connect = @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>) -> OpaquePointer?
   typealias Request = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias UploadChunk = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<UInt8>, UInt, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias Redeem = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias Locator = @convention(c) (OpaquePointer) -> UnsafeMutablePointer<CChar>?
   typealias Disconnect = @convention(c) (OpaquePointer) -> Void
@@ -160,6 +162,29 @@ private final class NativeTransport: @unchecked Sendable {
     case "disconnect":
       try close()
       return nil
+    case "uploadChunk":
+      guard let handle, let path = args["path"] as? String,
+            let body = args["body"] as? FlutterStandardTypedData,
+            let session = args["session"] as? String,
+            let unlock = args["unlock"] as? String,
+            !session.isEmpty, !unlock.isEmpty,
+            !body.data.isEmpty, body.data.count <= 512 * 1024,
+            [path, session, unlock].allSatisfy({ !$0.utf8.contains(0) }) else {
+        throw Failure.arguments
+      }
+      let upload = try symbol("lartheca_upload_chunk", as: UploadChunk.self)
+      let free = try symbol("lartheca_free", as: Free.self)
+      let response = path.withCString { p in
+        session.withCString { s in unlock.withCString { u in
+          body.data.withUnsafeBytes { bytes in
+            upload(handle, p, bytes.bindMemory(to: UInt8.self).baseAddress!,
+                   UInt(body.data.count), s, u)
+          }
+        } }
+      }
+      guard let response else { throw Failure.connection }
+      defer { free(response) }
+      return try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8))
     case "request", "redeem":
       guard let handle, let path = args["path"] as? String,
             let body = args["body"] as? String else { throw Failure.arguments }
@@ -191,7 +216,7 @@ private final class NativeTransport: @unchecked Sendable {
 
   func invoke(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let method = call.method
-    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget"].contains(method) else {
+    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget", "uploadChunk"].contains(method) else {
       result(FlutterMethodNotImplemented)
       return
     }
@@ -265,6 +290,12 @@ class MainFlutterWindow: NSWindow {
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "pickMediaFile" {
+        guard let self else { result(nil); return }
+        self.pickMediaFile(result: result)
+      } else if call.method == "hashMediaFile" {
+        guard let self else { result(nil); return }
+        self.hashMediaFile(call, result: result)
       } else if call.method == "pickAppearanceImage" {
         guard let self else {
           result(FlutterError(code: "WINDOW_UNAVAILABLE", message: "Window unavailable.", details: nil))
@@ -315,6 +346,53 @@ class MainFlutterWindow: NSWindow {
     ]
     if let icon = NSApp.applicationIconImage { options[.applicationIcon] = icon }
     NSApp.orderFrontStandardAboutPanel(options: options)
+  }
+
+  // Only a user-selected file may be hashed. No path is persisted.
+  private var selectedMediaURL: URL?
+  private let mediaHashQueue = DispatchQueue(label: "org.lartheca.media-hash", qos: .utility)
+
+  private func pickMediaFile(result: @escaping FlutterResult) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.beginSheetModal(for: self) { [weak self] response in
+      guard let self, response == .OK, let url = panel.url else {
+        result(nil)
+        return
+      }
+      self.selectedMediaURL = url
+      result(url.path)
+    }
+  }
+
+  private func hashMediaFile(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String,
+          let url = selectedMediaURL, url.path == path else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "Select a media file first.", details: nil))
+      return
+    }
+    mediaHashQueue.async {
+      do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        var size: UInt64 = 0
+        while let chunk = try handle.read(upToCount: 512 * 1024), !chunk.isEmpty {
+          size += UInt64(chunk.count)
+          guard size <= 100 * 1024 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+          hash.update(data: chunk)
+        }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        DispatchQueue.main.async { result(digest) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "MEDIA_READ", message: "Unable to read the selected media file.", details: nil))
+        }
+      }
+    }
   }
 
   private func pickAppearanceImage(result: @escaping FlutterResult) {
