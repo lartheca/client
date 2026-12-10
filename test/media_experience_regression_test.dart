@@ -113,9 +113,22 @@ void main() {
     expect(theme.colorScheme, base.colorScheme);
     expect(theme.textTheme, base.textTheme);
     expect(theme.filledButtonTheme, base.filledButtonTheme);
-    expect(MediaDesign.panelCorners(theme), BorderRadius.zero);
+    expect(MediaDesign.panelCorners(theme), BorderRadius.circular(12));
     final border = theme.inputDecorationTheme.border! as OutlineInputBorder;
     expect(border.borderRadius, BorderRadius.circular(32));
+  });
+
+  test('legacy visual styles no longer change the rendered appearance', () {
+    final base = ThemeData.light();
+    final standard = ServerAppearance({'theme_mode': 'light'});
+    for (final legacy in ['cinema', 'glassmorphism', 'brutalist', 'neumorphism', 'cyberpunk']) {
+      final appearance = ServerAppearance({'theme_mode': 'light', 'visual_style': legacy});
+      final theme = appearance.theme(base);
+      expect(appearance.panelRadius, standard.panelRadius);
+      expect(appearance.panelDecoration(theme.colorScheme),
+        standard.panelDecoration(theme.colorScheme));
+      expect(theme.cardTheme.shape, standard.theme(base).cardTheme.shape);
+    }
   });
 
   testWidgets('disabled and hidden actions cannot invoke a handler',
@@ -137,6 +150,7 @@ void main() {
 
       expect(find.text('Private action'), findsNothing);
       expect(find.byTooltip('Private reason'), findsNothing);
+      expect(find.byTooltip('Not available yet'), findsNothing);
       final disabled = tester.widget<OutlinedButton>(
         find.ancestor(of: find.text('Unavailable'),
           matching: find.byWidgetPredicate((widget) => widget is OutlinedButton)),
