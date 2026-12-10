@@ -14,16 +14,16 @@ case "${ARCHS:-$(uname -m)}" in
   x86_64) TARGET=x86_64-apple-darwin ;;
   *) echo "Unsupported macOS architecture configuration" >&2; exit 1 ;;
 esac
-MODE=debug
-FLAGS=()
-if [[ "${CONFIGURATION:-Debug}" != Debug ]]; then
-  MODE=release
-  FLAGS+=(--release)
-fi
 # Do not inherit the Xcode SDK for another target.
 export CARGO_TARGET_DIR="$CORE/target"
 cd "$CORE"
-rustup run 1.99.1 cargo build --locked --target "$TARGET" "${FLAGS[@]}"
+if [[ "${CONFIGURATION:-Debug}" == Debug ]]; then
+  MODE=debug
+  rustup run 1.99.1 cargo build --locked --target "$TARGET"
+else
+  MODE=release
+  rustup run 1.99.1 cargo build --locked --target "$TARGET" --release
+fi
 LIB=liblartheca_client_core.dylib
 cp "$CARGO_TARGET_DIR/$TARGET/$MODE/$LIB" "$DEST/$LIB"
 # Nested code must be signed before Xcode signs the application.
