@@ -30,7 +30,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
   final _form = GlobalKey<FormState>();
   int _generation = 0;
   int _section = 0;
-  static const _sections = ['Presets', 'Identity', 'Typography & profiles', 'Visual style', 'Colors', 'Navigation', 'Streaming home'];
+  static const _sections = ['Presets', 'Identity', 'Typography & profiles', 'Colors', 'Navigation', 'Streaming home'];
   bool _publishing = false;
   bool _uploading = false;
   bool get _blocked => _publishing || _uploading;
@@ -103,7 +103,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
   String? _message;
 
   static const _palettes = {
-    'Cinema': ['#E50914', '#101010', '#252525', '#FFFFFF'],
+    'Crimson': ['#E50914', '#101010', '#252525', '#FFFFFF'],
     'Midnight': ['#AD83FF', '#100D1C', '#302346', '#FFFFFF'],
     'Ocean': ['#45A5FF', '#08192B', '#193B56', '#FFFFFF'],
     'Forest': ['#51D9A2', '#0B1C17', '#204437', '#FFFFFF'],
@@ -435,17 +435,13 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('motion', 'Animation intensity', ['none', 'subtle', 'full'], 'subtle'),
         ])),
         Offstage(offstage: _section != 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Visual style', style: Theme.of(context).textTheme.titleLarge),
-        _choice('visual_style', 'Interface style', ServerAppearance.visualStyles, 'cinema'),
-        ])),
-        Offstage(offstage: _section != 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Colors', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
           _colorField(key),
         _choice('theme_mode', 'Theme mode', ['dark', 'light', 'system'], 'dark'),
         ])),
-        Offstage(offstage: _section != 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Offstage(offstage: _section != 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Navigation and buttons', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         _choice('navigation', 'Desktop navigation', ['adaptive', 'top', 'left', 'bottom'], 'adaptive'),
@@ -453,7 +449,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('button_shape', 'Button shape', ['square', 'rounded', 'pill'], 'rounded'),
         _choice('button_size', 'Button size', ['compact', 'normal', 'large'], 'normal'),
         ])),
-        Offstage(offstage: _section != 6, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Offstage(offstage: _section != 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Streaming home', style: Theme.of(context).textTheme.titleLarge),
         SwitchListTile(
           title: const Text('Show hero banner'),
@@ -483,7 +479,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
             ListTile(
               selected: _section == i,
               leading: Icon([Icons.auto_awesome, Icons.image_outlined, Icons.text_fields,
-                Icons.layers_outlined, Icons.palette_outlined, Icons.dashboard_outlined,
+                Icons.palette_outlined, Icons.dashboard_outlined,
                 Icons.play_circle_outline][i]),
               title: Text(_sections[i]),
               onTap: _blocked ? null : () => setState(() => _section = i),
