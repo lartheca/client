@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
+import '../../core/design/media_design.dart';
 
 class DiscoveryPanel extends StatefulWidget {
   const DiscoveryPanel({
@@ -226,11 +227,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final theme = Theme.of(context);
     final count = _items.length.clamp(1, 5).toInt();
     return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 700;
+      final wide = constraints.maxWidth >= MediaDesign.desktop;
       return ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
-          height: wide ? (constraints.maxWidth * .42).clamp(340, 540).toDouble() : 360,
+          height: MediaDesign.homeHero(constraints.maxWidth, MediaQuery.sizeOf(context).height),
           child: Stack(fit: StackFit.expand, children: [
             _art(item['backdrop_id'], backdrop: true),
             const DecoratedBox(decoration: BoxDecoration(
@@ -245,7 +246,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 colors: [Color(0xCC000000), Colors.transparent],
                 stops: [0, .65]),
             )),
-            Positioned(left: 30, right: 30, bottom: 52,
+            Positioned(left: 30, right: 30, bottom: 30,
               child: Align(alignment: Alignment.centerLeft, child: SizedBox(
                 width: wide ? constraints.maxWidth * .46 : constraints.maxWidth - 60,
                 child: Column(mainAxisSize: MainAxisSize.min,
@@ -255,15 +256,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     const SizedBox(height: 10),
                     Text(item['title']?.toString() ?? '', maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: (wide ? theme.textTheme.displaySmall : theme.textTheme.headlineSmall)
+                      style: theme.textTheme.headlineSmall
                         ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 8),
                     Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
                     const SizedBox(height: 12),
-                    Text(item['overview']?.toString() ?? '', maxLines: wide ? 3 : 2,
+                    Text(item['overview']?.toString() ?? '', maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(color: Colors.white, height: 1.4)),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 8),
                     FilledButton.icon(onPressed: () => _details(item),
                       icon: const Icon(Icons.info_outline),
                       label: const Text('View details')),
@@ -540,7 +541,33 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                       ],
                     )),
                     const Divider(height: 1),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: MediaDesign.space5),
+                    if (selected == 0) ...[
+                      Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
+                        for (final action in [
+                          (widget.language == 'fr' ? 'Regarder' : 'Watch', Icons.play_arrow, true),
+                          (widget.language == 'fr' ? 'Bande-annonce' : 'Trailer', Icons.movie_outlined, false),
+                          (widget.language == 'fr' ? 'Ma liste' : 'My list', Icons.add, false),
+                          (widget.language == 'fr' ? 'Favoris' : 'Favorites', Icons.favorite_border, false),
+                          (widget.language == 'fr' ? 'Télécharger' : 'Download', Icons.download_outlined, false),
+                          (widget.language == 'fr' ? 'Collection' : 'Collection', Icons.collections_bookmark_outlined, false),
+                          (widget.language == 'fr' ? 'Marquer comme regardé' : 'Mark watched', Icons.check, false),
+                        ])
+                          MediaAction(label: action.$1, icon: action.$2, primary: action.$3,
+                            state: MediaActionState.notImplemented,
+                            reason: widget.language == 'fr'
+                              ? 'Cette fonctionnalité n’est pas encore disponible.'
+                              : 'This feature is not available yet.'),
+                      ]),
+                      const SizedBox(height: MediaDesign.space6),
+                      Text('Synopsis',
+                        style: theme.textTheme.titleMedium),
+                      const SizedBox(height: MediaDesign.space3),
+                      Text(_detailText(data['overview']).isNotEmpty
+                        ? _detailText(data['overview']) : _detailText(item['overview']),
+                        style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                      const SizedBox(height: MediaDesign.space6),
+                    ],
                     if (snapshot.connectionState != ConnectionState.done)
                       const LinearProgressIndicator()
                     else if (snapshot.hasError)
@@ -592,7 +619,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           textInputAction: TextInputAction.search,
           onSubmitted: (_) { _debounce?.cancel(); _load(search: true); },
           decoration: InputDecoration(
-            labelText: 'Search TMDB',
+            labelText: widget.language == 'fr' ? 'Rechercher un titre' : 'Search titles',
             prefixIcon: const Icon(Icons.search),
             border: const OutlineInputBorder(),
             counterText: '',
@@ -628,11 +655,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (!_busy && _error == null && _items.isEmpty)
           const Text('No titles found.'),
         if (_shelfMode)
-          SizedBox(height: 290, child: ListView.separated(
+          SizedBox(height: 250, child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (_, index) => SizedBox(width: 148, child: _poster(_items[index])),
+            itemBuilder: (_, index) => SizedBox(width: MediaDesign.posterWidth, child: _poster(_items[index])),
           ))
         else LayoutBuilder(builder: (context, constraints) {
           final columns = (constraints.maxWidth / 172).floor().clamp(2, 8).toInt();
