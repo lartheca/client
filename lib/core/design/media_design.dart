@@ -1,0 +1,113 @@
+import 'package:flutter/material.dart';
+
+/// Shared geometry for consumption, account and administration surfaces.
+/// Colors and typography are inherited from the server/profile theme.
+abstract final class MediaDesign {
+  static const space2 = 4.0;
+  static const space3 = 8.0;
+  static const space4 = 12.0;
+  static const space5 = 16.0;
+  static const space6 = 24.0;
+  static const space7 = 32.0;
+  static const radius = 10.0;
+  static const desktop = 760.0;
+  static const controlHeight = 44.0;
+  static const posterWidth = 136.0;
+  static const posterRatio = 2 / 3;
+  static const albumRatio = 1.0;
+  static const episodeRatio = 16 / 9;
+
+  static double pageInset(double width) => width >= desktop ? space6 : space5;
+  static double homeHero(double width, double height) =>
+      (width * .34).clamp(240.0, (height * .40).clamp(240.0, 360.0)).toDouble();
+  static Duration motion(BuildContext context) => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero : const Duration(milliseconds: 180);
+
+  static ThemeData components(ThemeData theme) {
+    final colors = theme.colorScheme;
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+    return theme.copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: colors.surfaceContainerHigh,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: space5, vertical: space4),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+          borderSide: BorderSide(color: colors.outlineVariant)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+          borderSide: BorderSide(color: colors.outlineVariant)),
+      ),
+      dialogTheme: DialogThemeData(shape: shape, backgroundColor: colors.surface),
+      popupMenuTheme: PopupMenuThemeData(shape: shape, color: colors.surface),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(color: colors.inverseSurface,
+          borderRadius: BorderRadius.circular(radius)),
+        textStyle: TextStyle(color: colors.onInverseSurface),
+      ),
+      dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1),
+    );
+  }
+}
+
+/// An action is never inferred to be permitted from discovery metadata.
+/// Hidden capabilities must not render a label or tooltip.
+enum MediaActionState { available, unavailable, notConfigured, notImplemented, forbidden, hidden }
+
+class MediaAction extends StatelessWidget {
+  const MediaAction({super.key, required this.label, required this.icon,
+    required this.state, this.reason, this.onPressed, this.primary = false});
+  final String label;
+  final IconData icon;
+  final MediaActionState state;
+  final String? reason;
+  final VoidCallback? onPressed;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    if (state == MediaActionState.hidden) return const SizedBox.shrink();
+    final enabled = state == MediaActionState.available && onPressed != null;
+    final button = primary
+        ? FilledButton.icon(onPressed: enabled ? onPressed : null,
+            icon: Icon(icon, size: 18), label: Text(label))
+        : OutlinedButton.icon(onPressed: enabled ? onPressed : null,
+            icon: Icon(icon, size: 18), label: Text(label));
+    if (enabled || reason == null) return button;
+    return Tooltip(message: reason!, child: Semantics(
+      enabled: false, hint: reason, child: button));
+  }
+}
+
+class MediaSection extends StatelessWidget {
+  const MediaSection({super.key, required this.title, required this.child, this.trailing});
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text(title, style: Theme.of(context).textTheme.titleLarge)),
+        if (trailing != null) trailing!,
+      ]),
+      const SizedBox(height: MediaDesign.space4),
+      child,
+    ],
+  );
+}
+
+class MediaStatus extends StatelessWidget {
+  const MediaStatus({super.key, required this.message, this.retry, this.loading = false});
+  final String message;
+  final VoidCallback? retry;
+  final bool loading;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: MediaDesign.space6),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (loading) const LinearProgressIndicator(),
+      Text(message, style: Theme.of(context).textTheme.bodyMedium),
+      if (retry != null) TextButton(onPressed: retry, child: Text(MaterialLocalizations.of(context).okButtonLabel)),
+    ]),
+  );
+}
