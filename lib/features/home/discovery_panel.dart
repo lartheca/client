@@ -327,8 +327,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     child: InkWell(
                       onTap: () => setState(() => _featuredIndex = index),
                       child: SizedBox(width: 32, height: 28,
-                        child: Center(child: AnimatedContainer(
-                          duration: MediaDesign.motion(context),
+                        child: Center(child: Container(
                           width: index == _featuredIndex ? 18 : 6,
                           height: 6, decoration: BoxDecoration(
                             color: index == _featuredIndex ? Colors.white : Colors.white38,
@@ -581,7 +580,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                                     content: SingleChildScrollView(child: Text(overview)),
                                     actions: [TextButton(
                                       onPressed: () => Navigator.pop(context),
-                                      child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+                                      child: Text(_label('Close', 'Fermer')),
                                     )],
                                   ),
                                 ),
@@ -593,7 +592,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     ),
                     Positioned(top: MediaDesign.space4, left: MediaDesign.space5,
                       child: IconButton(
-                        tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                        tooltip: _label('Back', 'Retour'),
                         onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back))),
                   ]);
@@ -606,12 +605,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     // server and client provide a verified capability and handler.
                     Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
                         for (final action in [
-                          (widget.language == 'fr' ? 'Regarder' : 'Watch', Icons.play_arrow, true),
+                          (_label('Watch', 'Regarder'), Icons.play_arrow, true),
+                          (_label('Resume', 'Reprendre'), Icons.play_circle_outline, false),
                           (widget.language == 'fr' ? 'Bande-annonce' : 'Trailer', Icons.movie_outlined, false),
                           (widget.language == 'fr' ? 'Ma liste' : 'My list', Icons.add, false),
                           (widget.language == 'fr' ? 'Favoris' : 'Favorites', Icons.favorite_border, false),
                           (widget.language == 'fr' ? 'Télécharger' : 'Download', Icons.download_outlined, false),
                           (widget.language == 'fr' ? 'Collection' : 'Collection', Icons.collections_bookmark_outlined, false),
+                          (_label('Request title', 'Demander le contenu'), Icons.playlist_add, false),
                           (widget.language == 'fr' ? 'Marquer comme regardé' : 'Mark watched', Icons.check, false),
                         ])
                           MediaAction(label: action.$1, icon: action.$2, primary: action.$3,
