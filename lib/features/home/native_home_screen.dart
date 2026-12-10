@@ -57,6 +57,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   int _tab = 0;
   int _adminSection = 0;
   String? _managedAccountId;
+  int _managedProfileGeneration = 0;
+  bool _loadingManagedProfiles = false;
+  bool _savingManagedProfile = false;
+  String? _managedProfilesError;
+  List<Map<String, Object?>> _managedProfiles = [];
   int _accountSection = 0;
   bool _loadingOwnSessions = false;
   bool _revokingOwnSession = false;
@@ -1101,6 +1106,110 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  void _selectManagedAccount(Map<String, Object?>? account) {
+    final id = account?['id'];
+    _managedProfileGeneration++;
+    setState(() {
+      _managedAccountId = id is String ? id : null;
+      _managedProfiles = [];
+      _managedProfilesError = null;
+      _loadingManagedProfiles = false;
+    });
+    if (id is String) unawaited(_loadManagedProfiles(id));
+  }
+
+  Future<void> _loadManagedProfiles(String accountId) async {
+    if (!_authorized || _managedAccountId != accountId || _loadingManagedProfiles) return;
+    final generation = ++_managedProfileGeneration;
+    setState(() {
+      _loadingManagedProfiles = true;
+      _managedProfilesError = null;
+    });
+    try {
+      final result = await widget.transport.request(
+        'GET', '/api/v1/accounts/${Uri.encodeComponent(accountId)}/profiles',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted || generation != _managedProfileGeneration ||
+          _managedAccountId != accountId) return;
+      final body = result['body'];
+      setState(() {
+        if (result['status'] == 200 && body is List) {
+          _managedProfiles = body.whereType<Map<Object?, Object?>>()
+            .map((p) => Map<String, Object?>.from(p)).toList();
+        } else {
+          _managedProfiles = [];
+          _managedProfilesError = switch (result['status']) {
+            404 || 405 || 501 => _accountLabel('Update the server to manage other accounts’ profiles.',
+              'Mettez le serveur à jour pour gérer les profils des autres comptes.'),
+            401 || 403 => _accountLabel('Administrator authorization or main-profile unlock required.',
+              'Autorisation administrateur et profil principal déverrouillé requis.'),
+            _ => _accountLabel('Unable to load profiles.', 'Impossible de charger les profils.'),
+          };
+        }
+      });
+    } catch (_) {
+      if (mounted && generation == _managedProfileGeneration) setState(() {
+        _managedProfiles = [];
+        _managedProfilesError = _accountLabel('Unable to reach the server.', 'Impossible de joindre le serveur.');
+      });
+    } finally {
+      if (mounted && generation == _managedProfileGeneration) {
+        setState(() => _loadingManagedProfiles = false);
+      }
+    }
+  }
+
+  Future<void> _editManagedAge(Map<String, Object?> account, Map<String, Object?> profile) async {
+    final accountId = account['id'];
+    final profileId = profile['id'];
+    if (!_authorized || _savingManagedProfile || _loadingManagedProfiles ||
+        account['is_admin'] == true || profile['is_main'] == true ||
+        accountId is! String || profileId is! String ||
+        _managedAccountId != accountId) return;
+    final existing = profile['max_age'];
+    final choices = <int>{-1, 0, 6, 10, 12, 16, 18, 21,
+      if (existing is int && existing >= 0 && existing <= 21) existing}.toList()..sort();
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(_accountLabel('Age restriction', 'Restriction d’âge')),
+        children: [
+          Padding(padding: const EdgeInsets.all(MediaDesign.space5), child: Text(
+            _accountLabel('Changing this restriction revokes the profile’s current unlock. Restricted discovery may be blocked until classification filtering is available.',
+              'Modifier cette restriction invalide le déverrouillage actuel du profil. La découverte peut être bloquée tant que le filtrage par classification n’est pas disponible.'))),
+          for (final age in choices)
+            SimpleDialogOption(onPressed: () => Navigator.pop(context, age),
+              child: Text(age == -1 ? _accountLabel('No age restriction', 'Aucune restriction d’âge') : '$age+')),
+          SimpleDialogOption(onPressed: () => Navigator.pop(context),
+            child: Text(_accountLabel('Cancel', 'Annuler'))),
+        ],
+      ),
+    );
+    if (!mounted || selected == null || _managedAccountId != accountId) return;
+    final age = selected == -1 ? null : selected;
+    if (age == existing) return;
+    setState(() { _savingManagedProfile = true; _managedProfilesError = null; });
+    try {
+      final result = await widget.transport.request('PATCH',
+        '/api/v1/accounts/${Uri.encodeComponent(accountId)}/profiles/${Uri.encodeComponent(profileId)}/restriction',
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'max_age': age}));
+      if (!mounted || _managedAccountId != accountId) return;
+      if (result['status'] == 204) {
+        await _loadManagedProfiles(accountId);
+      } else {
+        setState(() => _managedProfilesError = _accountLabel(
+          'Restriction not saved. Check server version and administrator permissions.',
+          'Restriction non enregistrée. Vérifiez la version du serveur et les autorisations administrateur.'));
+      }
+    } catch (_) {
+      if (mounted && _managedAccountId == accountId) setState(() =>
+        _managedProfilesError = _accountLabel('Unable to save the restriction.', 'Impossible d’enregistrer la restriction.'));
+    } finally {
+      if (mounted) setState(() => _savingManagedProfile = false);
+    }
+  }
+
   Widget _managedAccountDetails(ThemeData theme, Map<String, Object?> account) {
     final id = account['id'];
     final devices = _devices.where((d) =>
@@ -1109,7 +1218,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     final admin = account['is_admin'] == true;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Align(alignment: Alignment.centerLeft, child: TextButton.icon(
-        onPressed: () => setState(() => _managedAccountId = null),
+        onPressed: _savingManagedProfile ? null : () => _selectManagedAccount(null),
         icon: const Icon(Icons.arrow_back),
         label: Text(_accountLabel('All users', 'Tous les utilisateurs')),
       )),
@@ -1141,15 +1250,41 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ])),
       if (_accountsError != null) Text(_accountsError!),
       const SizedBox(height: MediaDesign.space6),
-      Text(_accountLabel('Profiles', 'Profils'), style: theme.textTheme.titleLarge),
+      Row(children: [
+        Expanded(child: Text(_accountLabel('Profiles', 'Profils'), style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loadingManagedProfiles || _savingManagedProfile || id is! String
+          ? null : () => _loadManagedProfiles(id),
+          tooltip: _accountLabel('Refresh', 'Actualiser'), icon: const Icon(Icons.refresh)),
+      ]),
+      if (_loadingManagedProfiles || _savingManagedProfile) const LinearProgressIndicator(),
       Card(child: Column(children: [
         ListTile(leading: const Icon(Icons.group_outlined),
           title: Text(_accountLabel('Number of profiles', 'Nombre de profils')),
           subtitle: Text(account['profile_count']?.toString() ?? '—')),
-        ListTile(leading: const Icon(Icons.manage_accounts_outlined),
-          title: Text(_accountLabel('Manage profiles and age restrictions', 'Gérer les profils et restrictions d’âge')),
-          subtitle: Text(pending), enabled: false),
+        for (final profile in _managedProfiles)
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: ProfileAvatars.color(profile['avatar']) ?? theme.colorScheme.primaryContainer,
+              child: Text(ProfileAvatars.symbol(profile['avatar'], profile['name']?.toString() ?? '')),
+            ),
+            title: Text(profile['name']?.toString() ?? ''),
+            subtitle: Text([
+              profile['is_main'] == true ? _accountLabel('Main profile', 'Profil principal')
+                : _accountLabel('Secondary profile', 'Profil secondaire'),
+              if (profile['pin_required'] == true) _accountLabel('PIN required', 'PIN requis'),
+              profile['max_age'] is int ? '${profile['max_age']}+'
+                : _accountLabel('No age restriction', 'Sans restriction d’âge'),
+            ].join(' · ')),
+            trailing: admin || profile['is_main'] == true ? null : IconButton(
+              tooltip: _accountLabel('Edit age restriction', 'Modifier la restriction d’âge'),
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _savingManagedProfile || _loadingManagedProfiles ? null
+                : () => _editManagedAge(account, profile)),
+          ),
       ])),
+      if (_managedProfilesError != null) Padding(
+        padding: const EdgeInsets.all(MediaDesign.space3),
+        child: Text(_managedProfilesError!)),
       const SizedBox(height: MediaDesign.space6),
       Text(_accountLabel('Library access', 'Accès aux bibliothèques'), style: theme.textTheme.titleLarge),
       Card(child: ListTile(leading: const Icon(Icons.lock_outline),
@@ -1299,7 +1434,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             title: Text(account['display_name']?.toString() ?? 'Account'),
             subtitle: Text("${account['email']} · ${account['is_admin'] == true ? 'Administrator' : 'User'} · ${account['profile_count']} profiles"),
             trailing: Chip(label: Text(account['status']?.toString() ?? 'Unknown')),
-            onTap: _managingAccount || _loadingAccounts ? null : () => setState(() => _managedAccountId = account['id']?.toString()),
+            onTap: _managingAccount || _loadingAccounts || _savingManagedProfile ? null : () => _selectManagedAccount(account),
           )),
         if (_accountCursor != null) TextButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(more: true), child: Text(_accountLabel('Load more', 'Charger plus'))),
       ]);
