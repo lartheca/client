@@ -22,6 +22,8 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   final _pin = TextEditingController();
   final _device = TextEditingController(text: 'Mac');
   bool _busy = false;
+  bool _restorePending = true;
+  bool _savedServer = false;
   bool _connected = false;
   bool _created = false;
   bool _signIn = true;
@@ -30,6 +32,66 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   List<Map<String, Object?>> _profiles = [];
   String? _selected;
   String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _restore();
+    });
+  }
+
+  Future<void> _restore() async {
+    await _run(() async {
+      final saved = await widget.transport.restore();
+      if (!mounted) return;
+      if (saved == null) {
+        setState(() => _restorePending = false);
+        return;
+      }
+      final token = saved['session'] ?? '';
+      _email.text = saved['email'] ?? '';
+      if (token.isEmpty) {
+        setState(() {
+          _savedServer = true;
+          _connected = true;
+          _created = true;
+          _restorePending = false;
+        });
+        return;
+      }
+      final response = await widget.transport.request(
+        'GET', '/api/v1/profiles', session: token,
+      );
+      if (!mounted) return;
+      if (response['status'] == 401) {
+        await widget.transport.clearSession();
+        if (!mounted) return;
+        setState(() {
+          _savedServer = true;
+          _connected = true;
+          _created = true;
+          _restorePending = false;
+          _message = 'Your session expired. Please sign in again.';
+        });
+        return;
+      }
+      if (response['status'] != 200 || response['body'] is! List) {
+        setState(() => _message = 'Unable to restore the session. Retry when the server is available.');
+        return;
+      }
+      final values = response['body'] as List<Object?>;
+      setState(() {
+        _savedServer = true;
+        _connected = true;
+        _created = true;
+        _restorePending = false;
+        _session = token;
+        _profiles = values.whereType<Map<Object?, Object?>>()
+            .map((p) => Map<String, Object?>.from(p)).toList();
+      });
+    });
+  }
 
   @override
   void dispose() {
@@ -137,15 +199,27 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         return;
       }
       final token = body['session_token'] as String;
+      await widget.transport.remember(token, _email.text.trim());
+      if (!mounted) return;
       final profiles = await widget.transport.request('GET', '/api/v1/profiles', session: token);
       if (!mounted) return;
       final values = profiles['body'];
       if (profiles['status'] != 200 || values is! List) {
-        await widget.transport.request('DELETE', '/api/v1/session', session: token);
-        if (mounted) setState(() => _message = 'Unable to load profiles (HTTP ${profiles['status'] ?? 'unavailable'}).');
+        if (profiles['status'] == 401) {
+          await widget.transport.clearSession();
+          if (mounted) setState(() => _message = 'Session rejected. Please sign in again.');
+        } else if (mounted) {
+          setState(() {
+            _connected = false;
+            _restorePending = true;
+            _message = 'Unable to load profiles. Your session is saved; retry the connection.';
+          });
+        }
         return;
       }
       setState(() {
+        _savedServer = true;
+        _created = true;
         _session = token;
         _profiles = values.whereType<Map>().map((p) => Map<String, Object?>.from(p)).toList();
       });
@@ -184,6 +258,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
           return;
         }
       }
+      await widget.transport.clearSession();
       if (!mounted) return;
       setState(() {
         _session = null;
@@ -222,13 +297,17 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                   children: [
                     Text('Lartheca', style: Theme.of(context).textTheme.headlineLarge),
                     const SizedBox(height: 16),
-                    if (!_connected) ...[
+                    if (_restorePending) ...[
+                      const Text('Restoring your saved connection'),
+                      FilledButton(onPressed: _busy ? null : _restore, child: const Text('Retry connection')),
+                    ] else if (!_connected) ...[
                       const Text('Connect using the ticket from your server.'),
                       const SizedBox(height: 16),
                       _field('Server ticket', _ticket, secret: true),
                       FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect')),
                     ] else ...[
                       const Text('Connected via iroh'),
+                      const SizedBox(height: 16),
                       if (_unlock != null) ...[
                         const Text('Profile unlocked'),
                         TextButton(onPressed: _busy ? null : () => setState(() {
@@ -278,6 +357,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                           if (!mounted) return;
                           setState(() {
                             _connected = false;
+                            _restorePending = _savedServer;
                             _created = false;
                             _password.clear();
                             _pin.clear();
