@@ -29,6 +29,8 @@ class _ThemeStudioState extends State<ThemeStudio> {
   late Map<String, Object?> _draft = Map.of(widget.initial.values);
   final _form = GlobalKey<FormState>();
   int _generation = 0;
+  int _section = 0;
+  static const _sections = ['Presets', 'Identity', 'Typography & profiles', 'Visual style', 'Colors', 'Navigation', 'Streaming home'];
   bool _publishing = false;
   bool _uploading = false;
   bool get _blocked => _publishing || _uploading;
@@ -391,12 +393,15 @@ class _ThemeStudioState extends State<ThemeStudio> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Offstage(offstage: _section != 0, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Presets', style: Theme.of(context).textTheme.titleLarge),
         Wrap(spacing: 8, children: [
           for (final name in _palettes.keys)
             ActionChip(label: Text(name), onPressed: _blocked ? null : () => _preset(name)),
         ]),
         const SizedBox(height: 20),
+        ])),
+        Offstage(offstage: _section != 1, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Identity', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         _text('name', 'Service name', 64, required: true),
@@ -414,6 +419,8 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _range('background_dimming', 'Background dimming', ServerAppearance(_draft).backgroundDimming, 0.55, 0.95, 8, percent: true),
         const Text('PNG/JPEG, maximum 512 KiB. Uploaded images are stored on the server; publishing activates them.'),
         if (_uploading) const LinearProgressIndicator(),
+        ])),
+        Offstage(offstage: _section != 2, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Typography and profiles', style: Theme.of(context).textTheme.titleLarge),
         _choice('font_family', 'Font family', ['system', 'sans', 'serif', 'rounded', 'mono'], 'system'),
         _choice('font_weight', 'Font weight', ['regular', 'medium', 'bold'], 'regular'),
@@ -423,19 +430,27 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('avatar_shape', 'Profile avatar shape', ['square', 'rounded', 'circle'], 'rounded'),
         _choice('avatar_size', 'Profile avatar size', ['small', 'medium', 'large'], 'medium'),
         _choice('motion', 'Animation intensity', ['none', 'subtle', 'full'], 'subtle'),
+        ])),
+        Offstage(offstage: _section != 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Visual style', style: Theme.of(context).textTheme.titleLarge),
         _choice('visual_style', 'Interface style', ServerAppearance.visualStyles, 'cinema'),
+        ])),
+        Offstage(offstage: _section != 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Colors', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
           _colorField(key),
         _choice('theme_mode', 'Theme mode', ['dark', 'light', 'system'], 'dark'),
+        ])),
+        Offstage(offstage: _section != 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Navigation and buttons', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         _choice('navigation', 'Desktop navigation', ['adaptive', 'top', 'left', 'bottom'], 'adaptive'),
         _choice('navigation_mobile', 'Mobile navigation', ['adaptive', 'top', 'bottom'], 'adaptive'),
         _choice('button_shape', 'Button shape', ['square', 'rounded', 'pill'], 'rounded'),
         _choice('button_size', 'Button size', ['compact', 'normal', 'large'], 'normal'),
+        ])),
+        Offstage(offstage: _section != 6, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Streaming home', style: Theme.of(context).textTheme.titleLarge),
         SwitchListTile(
           title: const Text('Show hero banner'),
@@ -447,6 +462,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         Text('Universe order', style: Theme.of(context).textTheme.titleLarge),
         const Text('Drag categories or use the arrows to change their order on connected clients.'),
         _universeEditor(),
+        ])),
         if (_message != null) Padding(padding: const EdgeInsets.all(12), child: Text(_message!)),
       ],
     ),
@@ -457,16 +473,55 @@ class _ThemeStudioState extends State<ThemeStudio> {
     canPop: !_blocked,
     child: Scaffold(
       appBar: AppBar(title: const Text('Theme Studio')),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          const Text('Preview changes locally, then publish to connected clients.'),
-          const SizedBox(height: 16),
-          _preview(),
-          const SizedBox(height: 24),
-          _editor(),
-        ],
-      ),
+      body: LayoutBuilder(builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 1000;
+        final menu = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < _sections.length; i++)
+            ListTile(
+              selected: _section == i,
+              leading: Icon([Icons.auto_awesome, Icons.image_outlined, Icons.text_fields,
+                Icons.layers_outlined, Icons.palette_outlined, Icons.dashboard_outlined,
+                Icons.play_circle_outline][i]),
+              title: Text(_sections[i]),
+              onTap: _blocked ? null : () => setState(() => _section = i),
+            ),
+        ]);
+        final editor = SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (!wide) ...[
+                DropdownButton<int>(
+                  isExpanded: true, value: _section,
+                  items: [for (var i = 0; i < _sections.length; i++)
+                    DropdownMenuItem(value: i, child: Text(_sections[i]))],
+                  onChanged: _blocked ? null : (i) { if (i != null) setState(() => _section = i); },
+                ),
+                const SizedBox(height: 16),
+                _preview(),
+                const SizedBox(height: 24),
+              ],
+              _editor(),
+            ]),
+          )),
+        );
+        if (!wide) return editor;
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 220, child: SingleChildScrollView(child: menu)),
+          const VerticalDivider(width: 1),
+          Expanded(child: editor),
+          const VerticalDivider(width: 1),
+          SizedBox(width: 330, child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Live preview', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 16),
+              _preview(),
+            ]),
+          )),
+        ]);
+      }),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
