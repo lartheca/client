@@ -67,6 +67,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   int _universe = 0;
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
+  final _globalSearch = TextEditingController();
   bool _showScrollTop = false;
   bool _authorized = false;
   bool _loading = true;
@@ -99,6 +100,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void dispose() {
     _appearanceTimer?.cancel();
     _streamScroll.dispose();
+    _globalSearch.dispose();
     super.dispose();
   }
 
@@ -297,6 +299,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             kind: _universe == 2 ? 'series' : 'movie',
             language: _appearance.string('default_language', 'en'),
             scrollController: _streamScroll,
+            searchController: _globalSearch,
             showHero: _universe == 0 && _appearance.flag('show_hero', true),
           ),
         ],
@@ -938,20 +941,79 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         };
         return Scaffold(
           appBar: AppBar(
-            toolbarHeight: _appearance.logoHeight + 16 > 56 ? _appearance.logoHeight + 16 : 56,
-            title: Row(mainAxisAlignment: _appearance.logoAlignment, children: [
-              if (_logo != null) ...[
-                Image.memory(_logo!, height: _appearance.logoHeight, width: _appearance.logoWidth, fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Text(_appearance.name)),
-                if (_appearance.flag('show_service_name', true)) const SizedBox(width: 12),
+            toolbarHeight: (_appearance.logoHeight + 16).clamp(64.0, 76.0).toDouble(),
+            titleSpacing: MediaDesign.space5,
+            title: Row(children: [
+              if (_logo != null)
+                Image.memory(_logo!, height: _appearance.logoHeight,
+                  width: narrow ? 36 : _appearance.logoWidth, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.play_circle_outline)),
+              if (_logo == null || (!narrow && _appearance.flag('show_service_name', true)))
+                Flexible(flex: 2, child: Padding(
+                  padding: const EdgeInsets.only(right: MediaDesign.space5),
+                  child: Text(_appearance.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)))),
+              if (_tab == 0) ...[
+                if (!narrow) const SizedBox(width: MediaDesign.space5),
+                Expanded(flex: 4, child: Align(alignment: Alignment.centerRight,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: SizedBox(height: MediaDesign.controlHeight,
+                      child: TextField(
+                        controller: _globalSearch,
+                        maxLength: 100,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: _appearance.string('default_language', 'en') == 'fr'
+                            ? 'Rechercher un titre…' : 'Search titles…',
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          counterText: '',
+                          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _globalSearch,
+                            builder: (_, value, __) => value.text.isEmpty
+                              ? const SizedBox.shrink()
+                              : IconButton(tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
+                                  onPressed: _globalSearch.clear, icon: const Icon(Icons.close, size: 18)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )),
               ],
-              if (_logo == null || _appearance.flag('show_service_name', true))
-                Flexible(child: Text(_appearance.name, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2))),
             ]),
             actions: [
-              IconButton(onPressed: _signingOut ? null : widget.onLock,
-                icon: const Icon(Icons.lock_outline), tooltip: 'Lock profile'),
+              PopupMenuButton<int>(
+                tooltip: widget.profileName,
+                enabled: !_signingOut,
+                onSelected: (value) {
+                  if (value == 0) { setState(() => _tab = 0); }
+                  if (value == 1) { setState(() => _tab = 1); _loadOwnProfiles(); }
+                  if (value == 2 && _authorized) {
+                    setState(() => _tab = 2);
+                    if (_adminSection == 4) _loadAccounts();
+                  }
+                  if (value == 3) widget.onLock();
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<int>(enabled: false, child: Text(widget.profileName)),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(value: 0, child: Text('Streaming')),
+                  const PopupMenuItem(value: 1, child: Text('Account settings')),
+                  if (_authorized) const PopupMenuItem(value: 2, child: Text('Server administration')),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(value: 3, child: Text('Switch profile')),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: MediaDesign.space5),
+                  child: CircleAvatar(
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: theme.colorScheme.onPrimary,
+                    child: Text(widget.profileName.trim().isEmpty ? '?' :
+                      widget.profileName.trim().characters.first.toUpperCase()),
+                  ),
+                ),
+              ),
             ],
           ),
           body: placement == 'left'
