@@ -10,6 +10,16 @@ class NativeTransport {
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
 
+  Future<Map<String, String>?> restore() =>
+      _channel.invokeMapMethod<String, String>('restore');
+
+  Future<void> remember(String session, String email) =>
+      _channel.invokeMethod<void>('remember', {'session': session, 'email': email});
+
+  Future<void> clearSession() => _channel.invokeMethod<void>('clearSession');
+
+  Future<void> forget() => _channel.invokeMethod<void>('forget');
+
   Future<void> disconnect() => _channel.invokeMethod<void>('disconnect');
 
   Future<Map<String, Object?>> request(
