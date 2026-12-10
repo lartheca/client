@@ -14,12 +14,14 @@ class ThemeStudio extends StatefulWidget {
     required this.transport,
     required this.session,
     required this.unlock,
+    this.onPublished,
   });
 
   final ServerAppearance initial;
   final NativeTransport transport;
   final String session;
   final String unlock;
+  final ValueChanged<ServerAppearance>? onPublished;
 
   @override
   State<ThemeStudio> createState() => _ThemeStudioState();
@@ -154,7 +156,16 @@ class _ThemeStudioState extends State<ThemeStudio> {
       if (!mounted) return;
       final published = ServerAppearance.parse(result['body']);
       if (result['status'] == 200 && published != null) {
-        Navigator.of(context).pop(published);
+        if (widget.onPublished != null) {
+          setState(() {
+            _draft = Map.of(published.values);
+            _generation++;
+            _message = 'Appearance saved.';
+          });
+          widget.onPublished!(published);
+        } else {
+          Navigator.of(context).pop(published);
+        }
         return;
       }
       setState(() => _message = switch (result['status']) {
@@ -467,8 +478,46 @@ class _ThemeStudioState extends State<ThemeStudio> {
     ),
   );
 
+  Widget _embedded(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (var i = 0; i < _sections.length; i++)
+          ChoiceChip(
+            label: Text(_sections[i]),
+            selected: _section == i,
+            onSelected: _blocked ? null : (_) => setState(() => _section = i),
+          ),
+      ]),
+      const SizedBox(height: 24),
+      LayoutBuilder(builder: (context, constraints) {
+        if (constraints.maxWidth < 840) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _editor(),
+            const SizedBox(height: 24),
+            _preview(),
+          ]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: _editor()),
+          const SizedBox(width: 24),
+          SizedBox(width: 300, child: _preview()),
+        ]);
+      }),
+      const SizedBox(height: 24),
+      Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
+        OutlinedButton(onPressed: _blocked ? null : _reset,
+          child: const Text('Reset draft')),
+        FilledButton(onPressed: _blocked ? null : _publish,
+          child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
+      ]),
+    ],
+  );
+
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) {
+    if (widget.onPublished != null) return _embedded(context);
+    return PopScope(
     canPop: !_blocked,
     child: Scaffold(
       appBar: AppBar(title: const Text('Theme Studio')),
@@ -534,4 +583,5 @@ class _ThemeStudioState extends State<ThemeStudio> {
       ),
     ),
   );
+  }
 }
