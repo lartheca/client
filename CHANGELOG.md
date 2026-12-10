@@ -20,3 +20,7 @@ Every pull request that changes behavior, screens, supported platforms or depend
 ### Changed
 
 - License: MPL-2.0 instead of GPL-3.0 (ADR-0011).
+
+### Native transport (experimental)
+
+- Add a locked Rust iroh client library, C ABI, macOS Keychain identity, Xcode embedding and Flutter ticket/bootstrap screen. Integrated macOS validation is pending.
