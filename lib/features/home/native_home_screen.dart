@@ -654,6 +654,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ('Appearance', Icons.palette_outlined),
       ('Languages', Icons.language),
       ('Users', Icons.people_outline),
+      ('Metadata providers', Icons.storage_outlined),
+      ('External integrations', Icons.extension_outlined),
     ];
     Widget content;
     if (_adminSection == 1) {
@@ -671,6 +673,40 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
         const SizedBox(height: 16),
         const Text('Approval status is not a live connectivity indicator.'),
+      ]);
+    } else if (_adminSection == 5 || _adminSection == 6) {
+      final metadata = _adminSection == 5;
+      final entries = metadata
+          ? const [
+              ('TMDB', 'Movies and TV shows · free non-commercial API'),
+              ('Fanart.tv', 'Artwork · free personal key'),
+              ('MusicBrainz', 'Music metadata · no API key'),
+              ('Open Library', 'Books · no API key'),
+              ('TPDB', 'Artwork · official free API access not yet verified'),
+            ]
+          : const [
+              ('Sonarr', 'TV series'),
+              ('Radarr', 'Movies'),
+              ('Lidarr', 'Music'),
+              ('Prowlarr', 'Indexer management'),
+              ('Bazarr', 'Subtitles'),
+            ];
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(metadata ? 'Metadata providers' : 'External integrations',
+          style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        Text(metadata
+          ? 'Free access only. Your own credentials will be stored on the server.'
+          : 'Connect your existing self-hosted services using their API credentials.'),
+        const SizedBox(height: 16),
+        const Text('Configuration and connection testing are not yet available.'),
+        for (final entry in entries)
+          Card(child: ListTile(
+            leading: Icon(metadata ? Icons.storage_outlined : Icons.extension_outlined),
+            title: Text(entry.$1),
+            subtitle: Text(entry.$2),
+            trailing: const Icon(Icons.lock_clock_outlined),
+          )),
       ]);
     } else if (_adminSection == 4) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
