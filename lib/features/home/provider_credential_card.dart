@@ -30,6 +30,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
   final _key = TextEditingController();
   bool _busy = false;
   bool _editing = false;
+  String? _testStatus;
   bool? _configured;
   String? _message;
 
@@ -56,6 +57,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
     setState(() {
       _busy = true;
       _message = null;
+      _testStatus = null;
     });
     try {
       final body = method == 'PUT'
@@ -98,6 +100,47 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
     }
   }
 
+  Future<void> _testConnection() async {
+    if (_busy || _configured != true) return;
+    setState(() {
+      _busy = true;
+      _message = null;
+      _testStatus = null;
+    });
+    try {
+      final result = await widget.transport.request(
+        'POST', '/api/v1/providers/${widget.provider}/test',
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      final data = result['body'];
+      setState(() {
+        if (result['status'] == 200 && data is Map<Object?, Object?>) {
+          final status = data['status'];
+          _testStatus = status is String ? status : 'unavailable';
+          _message = switch (_testStatus) {
+            'valid' => 'The provider accepted your credential.',
+            'invalid' => 'The provider rejected your credential.',
+            'rate_limited' => 'Provider rate limit reached. Try again later.',
+            'not_configured' => 'No credential is stored.',
+            _ => 'Provider unavailable. Try again later.',
+          };
+          if (_testStatus == 'not_configured') _configured = false;
+        } else {
+          _message = switch (result['status']) {
+            401 || 403 => 'Unlock your administrator profile again.',
+            429 => 'Too many tests. Try again later.',
+            _ => 'Connection test failed. Check the server.',
+          };
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Connection test unavailable.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _remove() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -125,7 +168,13 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final status = switch (_configured) {
-      true => 'Saved · not tested',
+      true => switch (_testStatus) {
+        'valid' => 'Connection valid',
+        'invalid' => 'Credential rejected',
+        'rate_limited' => 'Rate limited',
+        'unavailable' => 'Provider unavailable',
+        _ => 'Saved · not tested',
+      },
       false => 'Not configured',
       null => _busy ? 'Checking…' : 'Status unavailable',
     };
@@ -233,6 +282,12 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
                   icon: Icon(_configured == true ? Icons.edit_outlined : Icons.add),
                   label: Text(_configured == true ? 'Replace key' : 'Configure'),
                 ),
+                if (_configured == true)
+                  FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _testConnection,
+                    icon: const Icon(Icons.network_check),
+                    label: const Text('Test connection'),
+                  ),
                 if (_configured == true)
                   TextButton(
                     onPressed: _busy ? null : _remove,
