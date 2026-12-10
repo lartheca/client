@@ -272,6 +272,58 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     });
   }
 
+  Widget _profileCard(Map<String, Object?> profile) {
+    final id = profile['id'] as String;
+    final name = profile['name']?.toString() ?? 'Profile';
+    final selected = _selected == id;
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 124,
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: _busy ? null : () => setState(() {
+            _selected = id;
+            _pin.clear();
+          }),
+          child: Column(
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 112,
+                height: 112,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [
+                    colors.primaryContainer, colors.tertiaryContainer,
+                  ], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: selected ? colors.primary : colors.outlineVariant,
+                    width: selected ? 3 : 1,
+                  ),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Text(name.isEmpty ? '?' : String.fromCharCode(name.runes.first).toUpperCase(),
+                      style: Theme.of(context).textTheme.displaySmall),
+                    if (profile['pin_required'] == true)
+                      const Positioned(right: 10, bottom: 10, child: Icon(Icons.lock_outline, size: 18)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _field(String label, TextEditingController controller, {bool secret = false}) =>
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -307,7 +359,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
+                constraints: BoxConstraints(maxWidth: _session != null ? 760 : 480),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -331,21 +383,28 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                           _selected = null;
                         }), child: const Text('Lock profile')),
                       ] else if (_session != null) ...[
-                        const Text('Choose your profile'),
-                        for (final profile in _profiles)
-                          if (profile['id'] is String)
-                            RadioListTile<String>(
-                              title: Text(profile['name'] as String? ?? 'Profile'),
-                              value: profile['id'] as String,
-                              groupValue: _selected,
-                              onChanged: _busy ? null : (value) => setState(() {
-                                _selected = value;
-                                _pin.clear();
-                              }),
-                            ),
-                        _field('Profile PIN (if required)', _pin, secret: true),
-                        FilledButton(onPressed: _busy || _selected == null ? null : _unlockProfile,
-                          child: const Text('Unlock profile')),
+                        Text('Who is watching?', textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium),
+                        const SizedBox(height: 28),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 20,
+                          runSpacing: 20,
+                          children: [
+                            for (final profile in _profiles)
+                              if (profile['id'] is String)
+                                _profileCard(profile),
+                          ],
+                        ),
+                        if (_selected != null) ...[
+                          const SizedBox(height: 24),
+                          if (_profiles.any((p) => p['id'] == _selected && p['pin_required'] == true))
+                            _field('Profile PIN', _pin, secret: true),
+                          FilledButton(
+                            onPressed: _busy ? null : _unlockProfile,
+                            child: const Text('Continue'),
+                          ),
+                        ],
                       ] else if (_signIn) ...[
                         _field('Email', _email),
                         _field('Password', _password, secret: true),
