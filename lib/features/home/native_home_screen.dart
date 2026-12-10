@@ -42,6 +42,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _editingAppearance = false;
   bool _appearanceAvailable = false;
   int _tab = 0;
+  int _adminSection = 0;
   int _universe = 0;
   bool _authorized = false;
   bool _loading = true;
@@ -173,7 +174,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       const SizedBox(height: 24),
       if (_appearance.flag('show_hero', true)) Container(
         constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
-        padding: const EdgeInsets.all(32),
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
         decoration: _background == null
           ? _appearance.panelDecoration(theme.colorScheme)
           : BoxDecoration(
@@ -189,6 +190,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             const SizedBox(height: 16),
             Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
               style: theme.textTheme.headlineMedium?.copyWith(
+                fontSize: 28 * _appearance.textScale, fontWeight: FontWeight.w600,
                 color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
             const SizedBox(height: 12),
             Text(_appearance.string('tagline', 'Your personal media collection'),
@@ -242,36 +244,91 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
-  Widget _administration(ThemeData theme) => ListView(
-    padding: const EdgeInsets.all(24),
-    children: [
-      Text('Server administration', style: theme.textTheme.headlineMedium),
-      const SizedBox(height: 16),
-      ListTile(
-        leading: const Icon(Icons.palette_outlined),
-        title: const Text('Theme Studio'),
-        subtitle: Text(_appearanceAvailable ? 'Customize the server appearance' : 'Appearance API unavailable'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: _appearanceAvailable ? _openThemeStudio : null,
-      ),
-      const ListTile(leading: Icon(Icons.check_circle_outline), title: Text('Connected via iroh')),
-      Row(children: [
-        Expanded(child: Text('Managed devices', style: theme.textTheme.titleLarge)),
-        IconButton(onPressed: _loading ? null : _loadDevices, icon: const Icon(Icons.refresh), tooltip: 'Refresh devices'),
-      ]),
-      if (_loading) const LinearProgressIndicator(),
-      for (final device in _devices)
-        ListTile(
-          leading: const Icon(Icons.devices),
-          title: Text(device['name']?.toString() ?? 'Device'),
-          subtitle: Text(device['platform']?.toString() ?? ''),
-          trailing: Text(device['status']?.toString() ?? ''),
-        ),
-      if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
-      const SizedBox(height: 24),
-      const Text('Library configuration and further administration controls are not yet connected.'),
-    ],
-  );
+  Widget _administration(ThemeData theme) {
+    final sections = [
+      ('Overview', Icons.dashboard_outlined),
+      ('Devices', Icons.devices_outlined),
+      ('Appearance', Icons.palette_outlined),
+    ];
+    Widget content;
+    if (_adminSection == 1) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text('Managed devices', style: theme.textTheme.headlineSmall)),
+          IconButton(onPressed: _loading ? null : _loadDevices, icon: const Icon(Icons.refresh), tooltip: 'Refresh devices'),
+        ]),
+        const SizedBox(height: 12),
+        if (_loading) const LinearProgressIndicator(),
+        if (_error != null) Text(_error!),
+        for (final device in _devices)
+          Card(child: ListTile(
+            leading: const Icon(Icons.devices),
+            title: Text(device['name']?.toString() ?? 'Device'),
+            subtitle: Text(device['platform']?.toString() ?? ''),
+            trailing: Chip(label: Text(device['status']?.toString() ?? 'Unknown')),
+          )),
+        if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
+        const SizedBox(height: 16),
+        const Text('Approval status is not a live connectivity indicator.'),
+      ]);
+    } else if (_adminSection == 2) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Appearance', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        Card(child: ListTile(
+          leading: const Icon(Icons.palette_outlined),
+          title: const Text('Theme Studio'),
+          subtitle: Text(_appearanceAvailable ? 'Identity, colors, style and layout' : 'Appearance API unavailable'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _appearanceAvailable ? _openThemeStudio : null,
+        )),
+      ]);
+    } else {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Server overview', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        const Card(child: ListTile(leading: Icon(Icons.check_circle_outline),
+          title: Text('Connected via iroh'), subtitle: Text('Authenticated client connection'))),
+        Wrap(spacing: 12, runSpacing: 12, children: [
+          for (final status in ['pending', 'approved', 'revoked'])
+            SizedBox(width: 150, child: Card(child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_loading || _error != null ? '—' : '${_devices.where((d) => d['status'] == status).length}',
+                  style: theme.textTheme.headlineMedium),
+                Text(status),
+              ]),
+            ))),
+        ]),
+        const SizedBox(height: 12),
+        const Text('Counts include only devices you are authorized to manage.'),
+      ]);
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 760;
+      final panel = ListView(padding: const EdgeInsets.all(24), children: [
+        if (!wide) ...[
+          DropdownButton<int>(value: _adminSection, isExpanded: true,
+            items: [for (var i = 0; i < sections.length; i++)
+              DropdownMenuItem(value: i, child: Text(sections[i].$1))],
+            onChanged: (i) { if (i != null) setState(() => _adminSection = i); }),
+          const SizedBox(height: 16),
+        ],
+        content,
+      ]);
+      if (!wide) return panel;
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 220, child: ListView(padding: const EdgeInsets.all(12), children: [
+          const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
+          for (var i = 0; i < sections.length; i++)
+            ListTile(selected: _adminSection == i, leading: Icon(sections[i].$2),
+              title: Text(sections[i].$1), onTap: () => setState(() => _adminSection = i)),
+        ])),
+        const VerticalDivider(width: 1),
+        Expanded(child: panel),
+      ]);
+    });
+  }
 
   Widget _navigation({required bool vertical}) {
     final entries = [
@@ -283,11 +340,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       for (final entry in entries)
         Padding(
           padding: const EdgeInsets.all(4),
-          child: ChoiceChip(
-            avatar: Icon(entry.$3),
+          child: TextButton.icon(
+            icon: Icon(entry.$3, size: 20),
             label: Text(entry.$2),
-            selected: _tab == entry.$1,
-            onSelected: (_) => setState(() => _tab = entry.$1),
+            style: TextButton.styleFrom(
+              foregroundColor: _tab == entry.$1
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.onSurface,
+            ),
+            onPressed: () => setState(() => _tab = entry.$1),
           ),
         ),
     ];
