@@ -18,6 +18,10 @@ LarthecaHandle *lartheca_connect(const char *ticket, const uint8_t *key);
 char *lartheca_request(LarthecaHandle *handle, const char *method,
                        const char *path, const char *body,
                        const char *session, const char *unlock);
+/* Binary upload chunks only; body is 1..512 KiB, not a C string. */
+char *lartheca_upload_chunk(LarthecaHandle *handle, const char *path,
+                            const uint8_t *body, uintptr_t len,
+                            const char *session, const char *unlock);
 char *lartheca_redeem(LarthecaHandle *handle, const char *path,
                       const char *body);
 /* Returns an owned server ticket without a redemption secret. */
