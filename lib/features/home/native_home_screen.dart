@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../../core/appearance/server_appearance.dart';
+import '../../core/appearance/appearance_assets.dart';
 
 import '../../core/api/native_transport.dart';
 import 'theme_studio.dart';
@@ -32,6 +34,9 @@ class NativeHomeScreen extends StatefulWidget {
 
 class _NativeHomeScreenState extends State<NativeHomeScreen> {
   ServerAppearance _appearance = ServerAppearance.defaults();
+  late final _assets = AppearanceAssets(widget.transport, widget.session);
+  Uint8List? _logo;
+  Uint8List? _background;
   Timer? _appearanceTimer;
   bool _fetchingAppearance = false;
   bool _editingAppearance = false;
@@ -75,10 +80,17 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       final response = await widget.transport.request('GET', '/api/v1/appearance', session: widget.session);
       if (!mounted || response['status'] != 200) return;
       final appearance = ServerAppearance.parse(response['body']);
-      if (appearance != null && !_editingAppearance) setState(() {
-        _appearance = appearance;
-        _appearanceAvailable = true;
-      });
+      if (appearance != null && !_editingAppearance) {
+        final logo = await _assets.load(appearance.values['logo_asset']);
+        final background = await _assets.load(appearance.values['background_asset']);
+        if (!mounted || _editingAppearance) return;
+        setState(() {
+          _appearance = appearance;
+          _appearanceAvailable = true;
+          _logo = logo;
+          _background = background;
+        });
+      }
     } catch (_) {
       // Preserve the last successful appearance during temporary outages.
     } finally {
@@ -158,16 +170,23 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             theme.colorScheme.surfaceContainerHighest,
           ]),
           borderRadius: BorderRadius.circular(20),
+          image: _background == null ? null : DecorationImage(
+            image: MemoryImage(_background!), fit: BoxFit.cover,
+            colorFilter: const ColorFilter.mode(Colors.black54, BlendMode.darken),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(_universes[_universe].$2, size: 44),
+            Icon(_universes[_universe].$2, size: 44,
+              color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white),
             const SizedBox(height: 16),
             Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
-              style: theme.textTheme.headlineMedium),
+              style: theme.textTheme.headlineMedium?.copyWith(
+                color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white)),
             const SizedBox(height: 12),
-            Text(_appearance.string('tagline', 'Your personal media collection')),
+            Text(_appearance.string('tagline', 'Your personal media collection'),
+              style: TextStyle(color: _background == null ? theme.colorScheme.onPrimaryContainer : Colors.white)),
           ],
         ),
       ),
@@ -202,7 +221,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           session: widget.session, unlock: widget.unlock,
         )),
       );
-      if (mounted && result != null) setState(() => _appearance = result);
+      if (mounted && result != null) {
+        final logo = await _assets.load(result.values['logo_asset']);
+        final background = await _assets.load(result.values['background_asset']);
+        if (mounted) setState(() {
+          _appearance = result;
+          _logo = logo;
+          _background = background;
+        });
+      }
     } finally {
       _editingAppearance = false;
       if (mounted) await _loadAppearance();
@@ -280,7 +307,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         };
         return Scaffold(
           appBar: AppBar(
-            title: Text(_appearance.name, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+            title: Row(children: [
+              if (_logo != null) ...[
+                Image.memory(_logo!, height: 36, width: 72, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                const SizedBox(width: 12),
+              ],
+              Flexible(child: Text(_appearance.name, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2))),
+            ]),
             actions: [
               IconButton(onPressed: _signingOut ? null : widget.onLock,
                 icon: const Icon(Icons.lock_outline), tooltip: 'Lock profile'),
