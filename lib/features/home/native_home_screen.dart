@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -43,6 +44,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _appearanceAvailable = false;
   int _tab = 0;
   int _adminSection = 0;
+  bool _savingLanguage = false;
+  String? _languageMessage;
+  static const _languages = {'en': 'English', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語'};
   int _universe = 0;
   bool _authorized = false;
   bool _loading = true;
@@ -244,11 +248,47 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  Future<void> _saveDefaultLanguage(String language) async {
+    if (_savingLanguage || _editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
+    setState(() { _savingLanguage = true; _languageMessage = null; });
+    _editingAppearance = true;
+    try {
+      final result = await widget.transport.request(
+        'PUT', '/api/v1/appearance',
+        body: jsonEncode({..._appearance.values, 'default_language': language}),
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      final published = ServerAppearance.parse(result['body']);
+      setState(() {
+        if (result['status'] == 200 && published != null) {
+          _appearance = published;
+          _languageMessage = 'Default language saved. Translation coverage is still limited.';
+        } else {
+          _languageMessage = switch (result['status']) {
+            403 => 'Administrator permission and an unlocked main profile are required.',
+            409 => 'Settings changed elsewhere. Refresh and retry.',
+            _ => 'Unable to save the default language.',
+          };
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _languageMessage = 'Unable to save the default language.');
+    } finally {
+      _editingAppearance = false;
+      if (mounted) {
+        setState(() => _savingLanguage = false);
+        await _loadAppearance();
+      }
+    }
+  }
+
   Widget _administration(ThemeData theme) {
     final sections = [
       ('Overview', Icons.dashboard_outlined),
       ('Devices', Icons.devices_outlined),
       ('Appearance', Icons.palette_outlined),
+      ('Languages', Icons.language),
     ];
     Widget content;
     if (_adminSection == 1) {
@@ -270,6 +310,28 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
         const SizedBox(height: 16),
         const Text('Approval status is not a live connectivity indicator.'),
+      ]);
+    } else if (_adminSection == 3) {
+      final language = _appearance.string('default_language', 'en');
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Languages', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        const Text('Default interface language for accounts without a personal preference.'),
+        const SizedBox(height: 16),
+        DropdownButtonFormField<String>(
+          key: ValueKey(language),
+          initialValue: _languages.containsKey(language) ? language : 'en',
+          decoration: const InputDecoration(labelText: 'Default language', border: OutlineInputBorder()),
+          items: [for (final entry in _languages.entries)
+            DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+          onChanged: _savingLanguage || !_appearanceAvailable ? null : (value) {
+            if (value != null) _saveDefaultLanguage(value);
+          },
+        ),
+        if (_savingLanguage) const LinearProgressIndicator(),
+        if (_languageMessage != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_languageMessage!)),
+        const SizedBox(height: 16),
+        const Text('This preference is stored on the server. Full interface translations are not yet available.'),
       ]);
     } else if (_adminSection == 2) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
