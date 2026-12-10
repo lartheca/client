@@ -8,6 +8,7 @@ private final class NativeTransport: @unchecked Sendable {
   typealias Connect = @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>) -> OpaquePointer?
   typealias Request = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias Redeem = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias Locator = @convention(c) (OpaquePointer) -> UnsafeMutablePointer<CChar>?
   typealias Disconnect = @convention(c) (OpaquePointer) -> Void
   typealias Free = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
 
@@ -60,6 +61,55 @@ private final class NativeTransport: @unchecked Sendable {
     return key
   }
 
+  private func savedQuery() -> [String: Any] {
+    [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: "org.lartheca.client.connection",
+      kSecAttrAccount as String: "single-server-v1",
+      kSecAttrSynchronizable as String: false,
+      kSecUseDataProtectionKeychain as String: true,
+    ]
+  }
+
+  private func loadSaved() throws -> [String: String]? {
+    var query = savedQuery()
+    query[kSecReturnData as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw Failure.identity(status) }
+    guard let data = item as? Data,
+          let value = try JSONSerialization.jsonObject(with: data) as? [String: String],
+          let locator = value["locator"], !locator.isEmpty else {
+      throw Failure.identity(errSecDecode)
+    }
+    return value
+  }
+
+  private func storeSaved(_ value: [String: String]) throws {
+    let data = try JSONSerialization.data(withJSONObject: value)
+    let query = savedQuery()
+    let update = [kSecValueData as String: data]
+    let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+    if status == errSecSuccess { return }
+    guard status == errSecItemNotFound else { throw Failure.identity(status) }
+    var add = query
+    add[kSecValueData as String] = data
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    let result = SecItemAdd(add as CFDictionary, nil)
+    guard result == errSecSuccess else { throw Failure.identity(result) }
+  }
+
+  private func locator() throws -> String {
+    guard let handle else { throw Failure.connection }
+    let get = try symbol("lartheca_server_locator", as: Locator.self)
+    let free = try symbol("lartheca_free", as: Free.self)
+    guard let value = get(handle) else { throw Failure.connection }
+    defer { free(value) }
+    return String(cString: value)
+  }
+
   private func close() throws {
     if let handle {
       let disconnect = try symbol("lartheca_disconnect", as: Disconnect.self)
@@ -84,6 +134,27 @@ private final class NativeTransport: @unchecked Sendable {
       }
       guard handle != nil else { throw Failure.connection }
       return true
+    case "restore":
+      guard let saved = try loadSaved() else { return nil }
+      _ = try exchange("connect", ["ticket": saved["locator"]!])
+      return ["session": saved["session"] ?? "", "email": saved["email"] ?? ""]
+    case "remember":
+      guard let session = args["session"] as? String,
+            let email = args["email"] as? String,
+            session.utf8.count <= 512, email.utf8.count <= 254 else { throw Failure.arguments }
+      try storeSaved(["locator": try locator(), "session": session, "email": email])
+      return nil
+    case "clearSession":
+      if var saved = try loadSaved() {
+        saved["session"] = ""
+        try storeSaved(saved)
+      }
+      return nil
+    case "forget":
+      let status = SecItemDelete(savedQuery() as CFDictionary)
+      guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.identity(status) }
+      try close()
+      return nil
     case "disconnect":
       try close()
       return nil
@@ -118,7 +189,7 @@ private final class NativeTransport: @unchecked Sendable {
 
   func invoke(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let method = call.method
-    guard ["connect", "disconnect", "request", "redeem"].contains(method) else {
+    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget"].contains(method) else {
       result(FlutterMethodNotImplemented)
       return
     }
