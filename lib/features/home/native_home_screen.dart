@@ -73,6 +73,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     super.dispose();
   }
 
+  Future<void> _syncNativeBranding() async {
+    try {
+      await widget.transport.applyBranding(_appearance.name, _logo);
+    } catch (_) {
+      // Non-macOS platforms may not implement runtime branding.
+    }
+  }
+
   Future<void> _loadAppearance() async {
     if (_fetchingAppearance || _editingAppearance) return;
     _fetchingAppearance = true;
@@ -90,6 +98,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           _logo = logo;
           _background = background;
         });
+        await _syncNativeBranding();
       }
     } catch (_) {
       // Preserve the last successful appearance during temporary outages.
@@ -139,6 +148,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     setState(() => _signingOut = true);
     try {
       await widget.onSignOut();
+      try { await widget.transport.applyBranding('Lartheca', null); } catch (_) {}
     } finally {
       if (mounted) setState(() => _signingOut = false);
     }
