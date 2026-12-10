@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import FlutterMacOS
 import Security
 import Darwin
@@ -229,10 +230,50 @@ class MainFlutterWindow: NSWindow {
       name: "lartheca/iroh",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
-    channel.setMethodCallHandler { [transport] call, result in
-      transport.invoke(call, result: result)
+    channel.setMethodCallHandler { [weak self, transport] call, result in
+      if call.method == "pickAppearanceImage" {
+        guard let self else {
+          result(FlutterError(code: "WINDOW_UNAVAILABLE", message: "Window unavailable.", details: nil))
+          return
+        }
+        self.pickAppearanceImage(result: result)
+      } else {
+        transport.invoke(call, result: result)
+      }
     }
 
     super.awakeFromNib()
+  }
+
+  private func pickAppearanceImage(result: @escaping FlutterResult) {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.png, .jpeg]
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.beginSheetModal(for: self) { response in
+      guard response == .OK, let url = panel.url else {
+        result(nil)
+        return
+      }
+      do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let limit = 512 * 1024
+        var data = Data()
+        while data.count <= limit {
+          let chunk = try handle.read(upToCount: min(65536, limit + 1 - data.count)) ?? Data()
+          if chunk.isEmpty { break }
+          data.append(chunk)
+        }
+        guard !data.isEmpty, data.count <= limit else {
+          result(FlutterError(code: "IMAGE_SIZE", message: "Choose an image up to 512 KiB.", details: nil))
+          return
+        }
+        result(FlutterStandardTypedData(bytes: data))
+      } catch {
+        result(FlutterError(code: "IMAGE_READ", message: "Unable to read the selected image.", details: nil))
+      }
+    }
   }
 }
