@@ -322,9 +322,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               for (var index = 0; index < count; index++)
                 Semantics(
                   selected: index == _featuredIndex,
-                  child: Tooltip(
-                    message: '${_label('Featured title', 'Contenu à la une')} ${index + 1}',
-                    child: InkWell(
+                  label: '${_label('Featured title', 'Contenu à la une')} ${index + 1}',
+                  child: InkWell(
                       onTap: () => setState(() => _featuredIndex = index),
                       child: SizedBox(width: 32, height: 28,
                         child: Center(child: Container(
@@ -333,7 +332,6 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                             color: index == _featuredIndex ? Colors.white : Colors.white38,
                             borderRadius: BorderRadius.circular(4)),
                         ))),
-                    ),
                   ),
                 ),
             ])),
@@ -617,10 +615,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                         ])
                           MediaAction(label: action.$1, icon: action.$2, primary: action.$3,
                             state: MediaActionState.notImplemented,
-                            reason: widget.language == 'fr'
-                              ? 'Cette fonctionnalité n’est pas encore disponible.'
-                              : 'This feature is not available yet.'),
+                            reason: _label('Not available yet', 'Pas encore disponible')),
                       ]),
+                    const SizedBox(height: MediaDesign.space3),
+                    Text(_label(
+                      'Playback and personal actions are not available yet.',
+                      'La lecture et les actions personnelles ne sont pas encore disponibles.'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant)),
                     const SizedBox(height: MediaDesign.space6),
                     SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
                       children: [
