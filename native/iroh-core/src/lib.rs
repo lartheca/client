@@ -114,11 +114,16 @@ impl Client {
         session: &str,
         unlock: &str,
     ) -> anyhow::Result<ApiResponse> {
+        let body_limit = if method == "POST" && path == "/api/v1/appearance/assets" {
+            700_000
+        } else {
+            8192
+        };
         if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE")
             || !path.starts_with("/api/v1/")
             || path.len() > 2048
             || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
-            || body.len() > 8192
+            || body.len() > body_limit
             || ![session, unlock].iter().all(|t| {
                 t.len() <= 512
                     && t.bytes()
