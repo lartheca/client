@@ -17,6 +17,7 @@ class DiscoveryPanel extends StatefulWidget {
     required this.language,
     this.scrollController,
     this.showHero = false,
+    this.searchController,
   });
 
   final NativeTransport transport;
@@ -26,13 +27,14 @@ class DiscoveryPanel extends StatefulWidget {
   final String language;
   final ScrollController? scrollController;
   final bool showHero;
+  final TextEditingController? searchController;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
 }
 
 class _DiscoveryPanelState extends State<DiscoveryPanel> {
-  final _search = TextEditingController();
+  late final _search = widget.searchController ?? TextEditingController();
   List<Map<Object?, Object?>> _items = [];
   String _query = '';
   Timer? _debounce;
@@ -52,6 +54,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   void initState() {
     super.initState();
     widget.scrollController?.addListener(_maybeLoadMore);
+    _search.addListener(_searchChanged);
+    _query = _search.text.trim();
     _load();
   }
 
@@ -59,8 +63,17 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   void dispose() {
     widget.scrollController?.removeListener(_maybeLoadMore);
     _debounce?.cancel();
-    _search.dispose();
+    _search.removeListener(_searchChanged);
+    if (widget.searchController == null) _search.dispose();
     super.dispose();
+  }
+
+  void _searchChanged() {
+    _generation++;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) _load(search: true);
+    });
   }
 
   void _maybeLoadMore() {
@@ -597,40 +610,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(children: [
-          Expanded(child: Text(
-            widget.kind == 'movie' ? 'Discover movies' : 'Discover series',
-            style: theme.textTheme.titleLarge,
-          )),
-          IconButton(onPressed: _busy ? null : () => _load(),
-            icon: const Icon(Icons.refresh), tooltip: 'Refresh discovery'),
-        ]),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _search,
-          maxLength: 100,
-          onChanged: (_) {
-            _generation++;
-            _debounce?.cancel();
-            _debounce = Timer(const Duration(milliseconds: 350), () {
-              if (mounted) _load(search: true);
-            });
-          },
-          textInputAction: TextInputAction.search,
-          onSubmitted: (_) { _debounce?.cancel(); _load(search: true); },
-          decoration: InputDecoration(
-            labelText: widget.language == 'fr' ? 'Rechercher un titre' : 'Search titles',
-            prefixIcon: const Icon(Icons.search),
-            border: const OutlineInputBorder(),
-            counterText: '',
-            suffixIcon: IconButton(
-              onPressed: () { _debounce?.cancel(); _load(search: true); },
-              icon: const Icon(Icons.arrow_forward),
-              tooltip: 'Search',
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
+        if (widget.searchController == null) ...[
+          TextField(controller: _search, maxLength: 100,
+            decoration: InputDecoration(
+              hintText: widget.language == 'fr' ? 'Rechercher un titre' : 'Search titles',
+              prefixIcon: const Icon(Icons.search), counterText: '',
+            )),
+          const SizedBox(height: MediaDesign.space5),
+        ],
         if (_busy) const LinearProgressIndicator(),
         if (_error != null) ...[
           Text(_error!),
