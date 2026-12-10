@@ -186,7 +186,7 @@ class MediaSettingsLayout extends StatelessWidget {
       return Row(children: [
         SizedBox(
           width: 224,
-          child: ColoredBox(
+          child: Material(
             color: colors.surface,
             child: ListView(
               padding: const EdgeInsets.all(MediaDesign.space4),
