@@ -9,7 +9,7 @@ abstract final class MediaDesign {
   static const space5 = 16.0;
   static const space6 = 24.0;
   static const space7 = 32.0;
-  static const radius = 10.0;
+  static const radius = 12.0;
   static const desktop = 760.0;
   static const controlHeight = 44.0;
   static const posterWidth = 136.0;
@@ -47,6 +47,7 @@ abstract final class MediaDesign {
       dialogTheme: DialogThemeData(shape: shape, backgroundColor: colors.surface),
       popupMenuTheme: PopupMenuThemeData(shape: shape, color: colors.surface),
       tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 900),
         decoration: BoxDecoration(color: colors.inverseSurface,
           borderRadius: controlCorners),
         textStyle: TextStyle(color: colors.onInverseSurface),
@@ -80,8 +81,7 @@ class MediaAction extends StatelessWidget {
         : OutlinedButton.icon(onPressed: enabled ? onPressed : null,
             icon: Icon(icon, size: 18), label: Text(label));
     if (enabled || reason == null) return button;
-    return Tooltip(message: reason!, child: Semantics(
-      enabled: false, hint: reason, child: button));
+    return Semantics(enabled: false, hint: reason, child: button);
   }
 }
 
