@@ -629,7 +629,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Future<void> _loadAccounts({bool more = false}) async {
     if (_loadingAccounts || !_authorized) return;
     if (more && _accountCursor == null) return;
-    setState(() { _loadingAccounts = true; _accountsError = null; });
+    setState(() {
+      _loadingAccounts = true;
+      _accountsError = null;
+      if (!more) _accounts = [];
+    });
     try {
       final path = more ? '/api/v1/accounts?after=${Uri.encodeQueryComponent(_accountCursor!)}' : '/api/v1/accounts';
       final result = await widget.transport.request('GET', path,
@@ -1179,7 +1183,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               'Modifier cette restriction invalide le déverrouillage actuel du profil. La découverte peut être bloquée tant que le filtrage par classification n’est pas disponible.'))),
           for (final age in choices)
             SimpleDialogOption(onPressed: () => Navigator.pop(context, age),
-              child: Text(age == -1 ? _accountLabel('No age restriction', 'Aucune restriction d’âge') : '$age+')),
+              child: Text(age == -1 ? _accountLabel('No age restriction', 'Aucune restriction d’âge')
+                : _accountLabel('Maximum rating age: $age', 'Classification maximale : $age ans'))),
           SimpleDialogOption(onPressed: () => Navigator.pop(context),
             child: Text(_accountLabel('Cancel', 'Annuler'))),
         ],
@@ -1272,7 +1277,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               profile['is_main'] == true ? _accountLabel('Main profile', 'Profil principal')
                 : _accountLabel('Secondary profile', 'Profil secondaire'),
               if (profile['pin_required'] == true) _accountLabel('PIN required', 'PIN requis'),
-              profile['max_age'] is int ? '${profile['max_age']}+'
+              profile['max_age'] is int ? _accountLabel('Maximum age: ${profile['max_age']}', 'Âge maximal : ${profile['max_age']} ans')
                 : _accountLabel('No age restriction', 'Sans restriction d’âge'),
             ].join(' · ')),
             trailing: admin || profile['is_main'] == true ? null : IconButton(
@@ -1416,7 +1421,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           'Fournisseur facultatif d’illustrations : Fanart.tv.')),
       ]);
     } else if (_adminSection == 4) {
-      final selectedAccount = _accounts.where((a) => a['id'] == _managedAccountId).firstOrNull;
+      final selectedAccount = _loadingAccounts
+        ? null : _accounts.where((a) => a['id'] == _managedAccountId).firstOrNull;
       content = selectedAccount != null ? _managedAccountDetails(theme, selectedAccount) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text(_accountLabel('Users', 'Utilisateurs'), style: theme.textTheme.headlineSmall)),
@@ -1515,7 +1521,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         (_accountLabel('New episodes', 'Nouveaux épisodes'), Icons.tv),
         (_accountLabel('New seasons', 'Nouvelles saisons'), Icons.video_library_outlined),
         (_accountLabel('Requested title available', 'Contenu demandé disponible'), Icons.movie_outlined),
-        (_accountLabel('Download completed', 'Téléchargement terminé'), Icons.download_done_outlined),
+        (_accountLabel('Download completed', 'Téléchargement terminé'), Icons.download_outlined),
         (_accountLabel('Security alerts', 'Alertes de sécurité'), Icons.shield_outlined),
       ])
         ListTile(leading: Icon(option.$2), title: Text(option.$1),
