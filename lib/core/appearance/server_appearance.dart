@@ -43,6 +43,30 @@ class ServerAppearance {
     'small' => 80, 'large' => 144, _ => 112,
   };
 
+  static const universeKeys = ['home', 'movies', 'series', 'music', 'books', 'comics', 'audiobooks'];
+
+  List<String> get universeOrder {
+    final raw = values['universe_order'];
+    if (raw is! List) return List.of(universeKeys);
+    return <String>{
+      ...raw.whereType<String>().where(universeKeys.contains),
+      ...universeKeys,
+    }.toList();
+  }
+
+  double get textScale {
+    final value = values['text_scale'];
+    return value is num ? value.toDouble().clamp(0.9, 1.3).toDouble() : 1;
+  }
+
+  Duration motionDuration(bool reduceMotion) => reduceMotion
+      ? Duration.zero
+      : switch (string('motion', 'subtle')) {
+          'none' => Duration.zero,
+          'full' => const Duration(milliseconds: 320),
+          _ => const Duration(milliseconds: 180),
+        };
+
   static Color readable(Color background, Color desired) {
     final a = background.computeLuminance();
     final b = desired.computeLuminance();
@@ -77,7 +101,20 @@ class ServerAppearance {
       'large' => const EdgeInsets.symmetric(horizontal: 28, vertical: 18),
       _ => const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
     };
-    return ThemeData(
+    final family = switch (string('font_family', 'system')) {
+      'sans' => 'sans-serif',
+      'serif' => 'serif',
+      'mono' => 'monospace',
+      'rounded' => 'sans-serif-rounded',
+      _ => null,
+    };
+    final weight = switch (string('font_weight', 'regular')) {
+      'medium' => FontWeight.w500,
+      'bold' => FontWeight.w700,
+      _ => null,
+    };
+    final result = ThemeData(
+      fontFamily: family,
       colorScheme: scheme, scaffoldBackgroundColor: background,
       useMaterial3: true,
       appBarTheme: AppBarTheme(backgroundColor: background, foregroundColor: readable(background, text)),
@@ -85,5 +122,16 @@ class ServerAppearance {
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: shape, padding: padding)),
       chipTheme: ChipThemeData(shape: shape),
     );
+    final scaled = result.textTheme.apply(
+      fontSizeFactor: textScale,
+      bodyColor: readable(background, text),
+      displayColor: readable(background, text),
+    );
+    return result.copyWith(textTheme: scaled.copyWith(
+      bodyMedium: scaled.bodyMedium?.copyWith(fontWeight: weight),
+      bodyLarge: scaled.bodyLarge?.copyWith(fontWeight: weight),
+      titleLarge: scaled.titleLarge?.copyWith(fontWeight: weight),
+      headlineMedium: scaled.headlineMedium?.copyWith(fontWeight: weight),
+    ));
   }
 }
