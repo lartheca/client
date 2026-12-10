@@ -23,24 +23,32 @@ abstract final class MediaDesign {
   static Duration motion(BuildContext context) => MediaQuery.disableAnimationsOf(context)
       ? Duration.zero : const Duration(milliseconds: 180);
 
-  static ThemeData components(ThemeData theme) {
+  static BorderRadius panelCorners(ThemeData theme) {
+    final shape = theme.cardTheme.shape;
+    return shape is RoundedRectangleBorder
+      ? shape.borderRadius.resolve(TextDirection.ltr)
+      : BorderRadius.circular(radius);
+  }
+
+  static ThemeData components(ThemeData theme, {double? controlRadius}) {
     final colors = theme.colorScheme;
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+    final controlCorners = BorderRadius.circular(controlRadius ?? radius);
+    final shape = RoundedRectangleBorder(borderRadius: panelCorners(theme));
     return theme.copyWith(
       inputDecorationTheme: InputDecorationTheme(
         filled: true, fillColor: colors.surfaceContainerHigh,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: space5, vertical: space4),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+        border: OutlineInputBorder(borderRadius: controlCorners,
           borderSide: BorderSide(color: colors.outlineVariant)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+        enabledBorder: OutlineInputBorder(borderRadius: controlCorners,
           borderSide: BorderSide(color: colors.outlineVariant)),
       ),
       dialogTheme: DialogThemeData(shape: shape, backgroundColor: colors.surface),
       popupMenuTheme: PopupMenuThemeData(shape: shape, color: colors.surface),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: colors.inverseSurface,
-          borderRadius: BorderRadius.circular(radius)),
+          borderRadius: controlCorners),
         textStyle: TextStyle(color: colors.onInverseSurface),
       ),
       dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1),
@@ -194,7 +202,7 @@ class MediaSettingsLayout extends StatelessWidget {
                       selected: index == selected,
                       selectedTileColor: colors.primary.withValues(alpha: .12),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(MediaDesign.radius),
+                        borderRadius: MediaDesign.panelCorners(theme),
                       ),
                       leading: Icon(sections[index].$2),
                       title: Text(sections[index].$1),
