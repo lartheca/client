@@ -138,6 +138,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         final logo = await _assets.load(appearance.values['logo_asset']);
         final background = await _assets.load(appearance.values['background_asset']);
         if (!mounted || _editingAppearance) return;
+        final incomingRevision = appearance.values['revision'];
+        final currentRevision = _appearance.values['revision'];
+        if (incomingRevision is int && currentRevision is int && incomingRevision < currentRevision) return;
         setState(() {
           _appearance = appearance;
           _appearanceAvailable = true;
@@ -734,6 +737,79 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  Future<void> _issuePairingTicket(Map<String, Object?> account) async {
+    final id = account['id'];
+    if (!_authorized || _loadingAccounts || _managingAccount ||
+        id is! String || id.isEmpty || account['status'] != 'active') return;
+    setState(() { _managingAccount = true; _accountsError = null; });
+    try {
+      final seconds = await showDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(_accountLabel('Pair a device', 'Associer un appareil')),
+          children: [
+            Padding(padding: const EdgeInsets.all(MediaDesign.space5),
+              child: Text(_accountLabel(
+                'This single-use ticket binds the new device to the selected account. Share it privately.',
+                'Ce ticket à usage unique associe le nouvel appareil au compte sélectionné. Transmettez-le en privé.'))),
+            for (final duration in [
+              (3600, _accountLabel('1 hour', '1 heure')),
+              (86400, _accountLabel('24 hours', '24 heures')),
+              (604800, _accountLabel('7 days', '7 jours')),
+            ])
+              SimpleDialogOption(onPressed: () => Navigator.pop(context, duration.$1),
+                child: Text(duration.$2)),
+            SimpleDialogOption(onPressed: () => Navigator.pop(context),
+              child: Text(_accountLabel('Cancel', 'Annuler'))),
+          ],
+        ),
+      );
+      if (!mounted || seconds == null) return;
+      final response = await widget.transport.request('POST', '/api/v1/tickets',
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'account_id': id, 'expires_in': seconds}));
+      if (!mounted) return;
+      final body = response['body'];
+      if (response['status'] != 201 || body is! Map ||
+          body['ticket'] is! String || (body['ticket'] as String).isEmpty) {
+        setState(() => _accountsError = _accountLabel(
+          'Unable to create pairing ticket. Check permissions and server availability.',
+          'Impossible de créer le ticket. Vérifiez les autorisations et la disponibilité du serveur.'));
+        return;
+      }
+      final ticket = body['ticket'] as String;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(_accountLabel('Pairing ticket', 'Ticket d’appairage')),
+          content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(account['display_name']?.toString() ?? ''),
+              Text('${_accountLabel('Expires', 'Expiration')} : ${body['expires_at'] ?? '—'}'),
+              const SizedBox(height: MediaDesign.space4),
+              Text(_accountLabel('This secret is shown only once.', 'Ce secret ne sera affiché qu’une seule fois.')),
+              const SizedBox(height: MediaDesign.space4),
+              SelectableText(ticket),
+            ],
+          ))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context),
+              child: Text(_accountLabel('Close', 'Fermer'))),
+            FilledButton(onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: ticket));
+              if (context.mounted) Navigator.pop(context);
+            }, child: Text(_accountLabel('Copy and close', 'Copier et fermer'))),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _accountsError = _accountLabel(
+        'Pairing ticket creation failed.', 'La création du ticket a échoué.'));
+    } finally {
+      if (mounted) setState(() => _managingAccount = false);
+    }
+  }
+
   void _selectAdminSection(int index) {
     setState(() => _adminSection = index);
     if (index == 4) _loadAccounts();
@@ -983,7 +1059,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Future<void> _applyPublishedAppearance(ServerAppearance result) async {
     if (!mounted) return;
     setState(() => _appearance = result);
-    await _loadAppearance();
+    final logo = await _assets.load(result.values['logo_asset']);
+    final background = await _assets.load(result.values['background_asset']);
+    if (!mounted || _appearance.values['revision'] != result.values['revision']) return;
+    setState(() { _logo = logo; _background = background; });
+    await _syncNativeBranding();
   }
 
   Future<void> _saveDefaultLanguage(String language) async {
@@ -1082,7 +1162,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         IconButton(onPressed: _loading ? null : _loadDevices,
           tooltip: _accountLabel('Refresh', 'Actualiser'), icon: const Icon(Icons.refresh)),
       ]),
-      if (_loading || _mutatingDevice) const LinearProgressIndicator(),
+      Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+        onPressed: _managingAccount || _loadingAccounts || account['status'] != 'active'
+          ? null : () => _issuePairingTicket(account),
+        icon: const Icon(Icons.add_link),
+        label: Text(_accountLabel('Pair a new device', 'Associer un nouvel appareil')),
+      )),
+      const SizedBox(height: MediaDesign.space4),
+      if (_loading || _mutatingDevice || _managingAccount) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
       if (_deviceMessage != null) Text(_deviceMessage!),
       if (!_loading && _error == null && devices.isEmpty)
