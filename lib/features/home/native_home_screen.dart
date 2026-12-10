@@ -375,7 +375,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         ? _accountLabel('Movies', 'Films')
                         : _accountLabel('Popular movies', 'Films populaires'),
                       onViewAll: searching ? null : () => _selectUniverse(1),
-                      showAttribution: false,
                     ),
                     const SizedBox(height: MediaDesign.space6),
                     DiscoveryPanel(
@@ -484,7 +483,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   String get _activeProfileName => _activeProfile?['name']?.toString() ?? widget.profileName;
 
   Widget _activeAvatar(ThemeData theme, {double size = 40}) {
-    final avatar = _activeProfile?['avatar'] ?? widget.profileAvatar;
+    final active = _activeProfile;
+    final avatar = active == null ? widget.profileAvatar : active['avatar'];
     final fill = ProfileAvatars.color(avatar) ?? theme.colorScheme.primary;
     return Container(
       width: size, height: size,
@@ -1293,7 +1293,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         (_accountLabel('New episodes', 'Nouveaux épisodes'), Icons.tv),
         (_accountLabel('New seasons', 'Nouvelles saisons'), Icons.video_library_outlined),
         (_accountLabel('Requested title available', 'Contenu demandé disponible'), Icons.movie_outlined),
-        (_accountLabel('Download completed', 'Téléchargement terminé'), Icons.download_done),
+        (_accountLabel('Download completed', 'Téléchargement terminé'), Icons.download_done_outlined),
         (_accountLabel('Security alerts', 'Alertes de sécurité'), Icons.shield_outlined),
       ])
         ListTile(leading: Icon(option.$2), title: Text(option.$1),
