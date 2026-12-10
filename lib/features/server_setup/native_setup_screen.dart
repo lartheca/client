@@ -24,6 +24,11 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   bool _busy = false;
   bool _connected = false;
   bool _created = false;
+  bool _signIn = true;
+  String? _session;
+  String? _unlock;
+  List<Map<String, Object?>> _profiles = [];
+  String? _selected;
   String? _message;
 
   @override
@@ -70,6 +75,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
       setState(() {
         _connected = connected;
         if (connected) {
+          _signIn = true;
           _ticket.clear();
         } else {
           _message = 'Connection failed.';
@@ -105,9 +111,87 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         _password.clear();
         _pin.clear();
         _created = response['status'] == 201;
+        if (_created) _signIn = true;
         _message = _created
-            ? 'Administrator created. Sign-in will be available in the next build.'
+            ? 'Administrator created. You can now sign in.'
             : 'Setup failed. Check the ticket and account details.';
+      });
+    });
+  }
+
+  Future<void> _login() async {
+    if (_email.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _message = 'Enter your email and password.');
+      return;
+    }
+    await _run(() async {
+      final response = await widget.transport.request(
+        'POST', '/api/v1/session',
+        body: jsonEncode({'email': _email.text.trim(), 'password': _password.text}),
+      );
+      if (!mounted) return;
+      _password.clear();
+      final body = response['body'];
+      if (response['status'] != 201 || body is! Map || body['session_token'] is! String) {
+        setState(() => _message = 'Sign-in failed. Check credentials and device approval.');
+        return;
+      }
+      final token = body['session_token'] as String;
+      final profiles = await widget.transport.request('GET', '/api/v1/profiles', session: token);
+      if (!mounted) return;
+      final values = profiles['body'];
+      if (profiles['status'] != 200 || values is! List) {
+        await widget.transport.request('DELETE', '/api/v1/session', session: token);
+        if (mounted) setState(() => _message = 'Unable to load profiles.');
+        return;
+      }
+      setState(() {
+        _session = token;
+        _profiles = values.whereType<Map>().map((p) => Map<String, Object?>.from(p)).toList();
+      });
+    });
+  }
+
+  Future<void> _unlockProfile() async {
+    final id = _selected;
+    final session = _session;
+    if (id == null || session == null) return;
+    await _run(() async {
+      final response = await widget.transport.request(
+        'POST', '/api/v1/profiles/${Uri.encodeComponent(id)}/unlock',
+        session: session, body: jsonEncode({'pin': _pin.text}),
+      );
+      if (!mounted) return;
+      _pin.clear();
+      final body = response['body'];
+      setState(() {
+        if (response['status'] == 200 && body is Map && body['unlock_token'] is String) {
+          _unlock = body['unlock_token'] as String;
+        } else {
+          _message = 'Profile unlock failed. Check your PIN.';
+        }
+      });
+    });
+  }
+
+  Future<void> _logout() async {
+    await _run(() async {
+      final session = _session;
+      if (session != null) {
+        final response = await widget.transport.request('DELETE', '/api/v1/session', session: session);
+        if (response['status'] != 204 && response['status'] != 401) {
+          if (mounted) setState(() => _message = 'Server sign-out failed. Try again.');
+          return;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _session = null;
+        _unlock = null;
+        _selected = null;
+        _profiles = [];
+        _pin.clear();
+        _password.clear();
       });
     });
   }
@@ -145,7 +229,37 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                       FilledButton(onPressed: _busy ? null : _connect, child: const Text('Connect')),
                     ] else ...[
                       const Text('Connected via iroh'),
-                      if (!_created) ...[
+                      if (_unlock != null) ...[
+                        const Text('Profile unlocked'),
+                        TextButton(onPressed: _busy ? null : () => setState(() {
+                          _unlock = null;
+                          _selected = null;
+                        }), child: const Text('Lock profile')),
+                      ] else if (_session != null) ...[
+                        const Text('Choose your profile'),
+                        for (final profile in _profiles)
+                          if (profile['id'] is String)
+                            RadioListTile<String>(
+                              title: Text(profile['name'] as String? ?? 'Profile'),
+                              value: profile['id'] as String,
+                              groupValue: _selected,
+                              onChanged: _busy ? null : (value) => setState(() {
+                                _selected = value;
+                                _pin.clear();
+                              }),
+                            ),
+                        _field('Profile PIN (if required)', _pin, secret: true),
+                        FilledButton(onPressed: _busy || _selected == null ? null : _unlockProfile,
+                          child: const Text('Unlock profile')),
+                      ] else if (_signIn) ...[
+                        _field('Email', _email),
+                        _field('Password', _password, secret: true),
+                        FilledButton(onPressed: _busy ? null : _login, child: const Text('Sign in')),
+                        if (!_created) TextButton(
+                          onPressed: _busy ? null : () => setState(() => _signIn = false),
+                          child: const Text('First installation'),
+                        ),
+                      ] else ...[
                         const SizedBox(height: 16),
                         const Text('First installation — use a bootstrap ticket only.'),
                         const SizedBox(height: 16),
@@ -155,9 +269,11 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                         _field('Profile PIN', _pin, secret: true),
                         _field('Device name', _device),
                         FilledButton(onPressed: _busy ? null : _setup, child: const Text('Create administrator')),
+                        TextButton(onPressed: _busy ? null : () => setState(() => _signIn = true), child: const Text('Back to sign in')),
                       ],
+                      if (_session != null) TextButton(onPressed: _busy ? null : _logout, child: const Text('Sign out')),
                       TextButton(
-                        onPressed: _busy ? null : () => _run(() async {
+                        onPressed: _busy || _session != null ? null : () => _run(() async {
                           await widget.transport.disconnect();
                           if (!mounted) return;
                           setState(() {
