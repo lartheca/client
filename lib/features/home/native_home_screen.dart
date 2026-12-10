@@ -810,13 +810,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
 
   Widget _administration(ThemeData theme) {
     final sections = [
-      ('Overview', Icons.dashboard_outlined),
-      ('Devices', Icons.devices_outlined),
-      ('Appearance', Icons.palette_outlined),
-      ('Languages', Icons.language),
-      ('Users', Icons.people_outline),
-      ('Metadata providers', Icons.storage_outlined),
-      ('External integrations', Icons.extension_outlined),
+      (_accountLabel('Dashboard', 'Tableau de bord'), Icons.dashboard_outlined),
+      (_accountLabel('Devices', 'Appareils'), Icons.devices_outlined),
+      (_accountLabel('Appearance', 'Apparence'), Icons.palette_outlined),
+      (_accountLabel('Languages', 'Langues'), Icons.language),
+      (_accountLabel('Users', 'Utilisateurs'), Icons.people_outline),
+      (_accountLabel('Metadata providers', 'Métadonnées'), Icons.storage_outlined),
+      (_accountLabel('External integrations', 'Intégrations'), Icons.extension_outlined),
+      (_accountLabel('About', 'À propos'), Icons.info_outline),
     ];
     Widget content;
     if (_adminSection == 1) {
@@ -881,6 +882,27 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             subtitle: Text(entry.$2),
             trailing: const Icon(Icons.lock_clock_outlined),
           )),
+      ]);
+    } else if (_adminSection == 7) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(_accountLabel('About Lartheca', 'À propos de Lartheca'),
+          style: theme.textTheme.headlineSmall),
+        const SizedBox(height: MediaDesign.space6),
+        Card(child: Padding(padding: const EdgeInsets.all(MediaDesign.space6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(_appearance.name, style: theme.textTheme.titleLarge),
+            const SizedBox(height: MediaDesign.space3),
+            Text(_accountLabel('Powered by Lartheca · Development alpha',
+              'Propulsé par Lartheca · Alpha de développement')),
+          ]))),
+        const SizedBox(height: MediaDesign.space6),
+        Text(_accountLabel('Metadata and contributions', 'Métadonnées et contributions'),
+          style: theme.textTheme.titleLarge),
+        const SizedBox(height: MediaDesign.space3),
+        const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+        const SizedBox(height: MediaDesign.space3),
+        Text(_accountLabel('Optional artwork provider: Fanart.tv.',
+          'Fournisseur facultatif d’illustrations : Fanart.tv.')),
       ]);
     } else if (_adminSection == 4) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -960,8 +982,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ]);
     }
     return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 760;
-      final panel = ListView(padding: const EdgeInsets.all(24), children: [
+      final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
         if (!wide) ...[
           DropdownButton<int>(value: _adminSection, isExpanded: true,
             items: [for (var i = 0; i < sections.length; i++)
@@ -976,7 +998,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         SizedBox(width: 220, child: ListView(padding: const EdgeInsets.all(12), children: [
           const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
           for (var i = 0; i < sections.length; i++)
-            ListTile(selected: _adminSection == i, leading: Icon(sections[i].$2),
+            ListTile(selected: _adminSection == i,
+              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
+              leading: Icon(sections[i].$2),
               title: Text(sections[i].$1), onTap: () => _selectAdminSection(i)),
         ])),
         const VerticalDivider(width: 1),
