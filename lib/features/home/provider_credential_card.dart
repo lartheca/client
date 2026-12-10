@@ -59,7 +59,7 @@ class _ProviderCredentialCardState extends State<ProviderCredentialCard> {
     try {
       final body = method == 'PUT'
           ? jsonEncode({'credential': _key.text.trim()})
-          : null;
+          : '';
       _key.clear();
       final response = await widget.transport.request(
         method, _path, body: body,
