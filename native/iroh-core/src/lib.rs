@@ -55,14 +55,19 @@ impl Client {
         if ticket.len() > 8192 {
             bail!("ticket too large");
         }
-        let PairingTicket(Wire::V1 { addr, token, purpose }) =
-            PairingTicket::decode_string(ticket.trim())
-                .map_err(|_| anyhow::anyhow!("invalid ticket"))?;
+        let PairingTicket(Wire::V1 {
+            addr,
+            token,
+            purpose,
+        }) = PairingTicket::decode_string(ticket.trim())
+            .map_err(|_| anyhow::anyhow!("invalid ticket"))?;
         match (purpose, token.as_deref()) {
             (Purpose::Server, None) => {}
             (Purpose::Server, Some(_)) | (_, None) => bail!("invalid ticket purpose"),
-            (_, Some(t)) if (16..=128).contains(&t.len())
-                && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => {}
+            (_, Some(t))
+                if (16..=128).contains(&t.len())
+                    && t.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => {}
             _ => bail!("invalid ticket token"),
         }
         let endpoint = Endpoint::builder(presets::N0)
@@ -70,7 +75,11 @@ impl Client {
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .bind()
             .await?;
-        let client = Self { endpoint, address: addr, setup_token: token };
+        let client = Self {
+            endpoint,
+            address: addr,
+            setup_token: token,
+        };
         if let Err(err) = client.health().await {
             client.close().await;
             return Err(err);
@@ -88,14 +97,23 @@ impl Client {
 
     /// JSON control-plane requests only. Streaming uses a separate interface.
     pub async fn request(
-        &self, method: &str, path: &str, body: &str, session: &str, unlock: &str,
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+        session: &str,
+        unlock: &str,
     ) -> anyhow::Result<ApiResponse> {
         if !matches!(method, "GET" | "POST" | "PUT" | "PATCH" | "DELETE")
             || !path.starts_with("/api/v1/")
             || path.len() > 2048
             || !path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
             || body.len() > 8192
-            || ![session, unlock].iter().all(|t| t.len() <= 512 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            || ![session, unlock].iter().all(|t| {
+                t.len() <= 512
+                    && t.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
         {
             bail!("invalid API request");
         }
@@ -120,12 +138,22 @@ impl Client {
 
     /// Inject the bootstrap or invitation token in memory, never into logs.
     pub async fn redeem(&self, path: &str, body: &str) -> anyhow::Result<ApiResponse> {
-        if !matches!(path, "/api/v1/setup" | "/api/v1/tickets/redeem" | "/api/v1/invitations/redeem") {
+        if !matches!(
+            path,
+            "/api/v1/setup" | "/api/v1/tickets/redeem" | "/api/v1/invitations/redeem"
+        ) {
             bail!("invalid redemption path");
         }
         let mut value: serde_json::Value = serde_json::from_str(body)?;
         let object = value.as_object_mut().context("expected JSON object")?;
-        object.insert("token".into(), self.setup_token.as_ref().context("missing setup token")?.clone().into());
+        object.insert(
+            "token".into(),
+            self.setup_token
+                .as_ref()
+                .context("missing setup token")?
+                .clone()
+                .into(),
+        );
         self.request("POST", path, &value.to_string(), "", "").await
     }
 
@@ -141,24 +169,54 @@ pub struct ApiResponse {
 }
 
 fn parse_response(bytes: &[u8]) -> anyhow::Result<ApiResponse> {
-    let split = bytes.windows(4).position(|w| w == b"\r\n\r\n").context("invalid HTTP response")?;
+    let split = bytes
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .context("invalid HTTP response")?;
     let head = std::str::from_utf8(&bytes[..split])?;
     let mut lines = head.split("\r\n");
-    let status = lines.next().context("missing status")?.split_whitespace().nth(1).context("missing status")?.parse::<u16>()?;
+    let status = lines
+        .next()
+        .context("missing status")?
+        .split_whitespace()
+        .nth(1)
+        .context("missing status")?
+        .parse::<u16>()?;
     let mut body = &bytes[split + 4..];
     let mut decoded = Vec::new();
-    if lines.any(|line| line.split_once(':').is_some_and(|(k,v)| k.eq_ignore_ascii_case("transfer-encoding") && v.trim().eq_ignore_ascii_case("chunked"))) {
+    if lines.any(|line| {
+        line.split_once(':').is_some_and(|(k, v)| {
+            k.eq_ignore_ascii_case("transfer-encoding") && v.trim().eq_ignore_ascii_case("chunked")
+        })
+    }) {
         loop {
-            let end = body.windows(2).position(|w| w == b"\r\n").context("invalid chunk")?;
-            let size = usize::from_str_radix(std::str::from_utf8(&body[..end])?.split(';').next().unwrap_or(""), 16)?;
-            body = &body[end+2..];
-            if size == 0 { break; }
-            if size > body.len().saturating_sub(2) || &body[size..size+2] != b"\r\n" { bail!("invalid chunk"); }
+            let end = body
+                .windows(2)
+                .position(|w| w == b"\r\n")
+                .context("invalid chunk")?;
+            let size = usize::from_str_radix(
+                std::str::from_utf8(&body[..end])?
+                    .split(';')
+                    .next()
+                    .unwrap_or(""),
+                16,
+            )?;
+            body = &body[end + 2..];
+            if size == 0 {
+                break;
+            }
+            if size > body.len().saturating_sub(2) || &body[size..size + 2] != b"\r\n" {
+                bail!("invalid chunk");
+            }
             decoded.extend_from_slice(&body[..size]);
-            body = &body[size+2..];
+            body = &body[size + 2..];
         }
         body = &decoded;
     }
-    let body = if body.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(body)? };
+    let body = if body.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(body)?
+    };
     Ok(ApiResponse { status, body })
 }

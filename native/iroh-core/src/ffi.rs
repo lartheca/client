@@ -32,10 +32,7 @@ fn response(f: impl FnOnce() -> anyhow::Result<crate::ApiResponse>) -> *mut c_ch
 /// Ticket is a NUL-terminated UTF-8 string and key points to 32 readable bytes.
 /// All calls for a handle must be serialized by the caller.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn lartheca_connect(
-    ticket: *const c_char,
-    key: *const u8,
-) -> *mut Handle {
+pub unsafe extern "C" fn lartheca_connect(ticket: *const c_char, key: *const u8) -> *mut Handle {
     catch_unwind(AssertUnwindSafe(|| -> anyhow::Result<*mut Handle> {
         if key.is_null() {
             anyhow::bail!("missing key");
@@ -43,10 +40,15 @@ pub unsafe extern "C" fn lartheca_connect(
         let mut bytes = [0u8; 32];
         bytes.copy_from_slice(unsafe { std::slice::from_raw_parts(key, 32) });
         let ticket = unsafe { string(ticket) }?;
-        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
         let client = runtime.block_on(Client::connect(ticket, bytes))?;
         Ok(Box::into_raw(Box::new(Handle { runtime, client })))
-    })).ok().and_then(Result::ok).unwrap_or(ptr::null_mut())
+    }))
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety
@@ -64,8 +66,11 @@ pub unsafe extern "C" fn lartheca_request(
     response(|| {
         let h = unsafe { handle.as_ref() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
         h.runtime.block_on(h.client.request(
-            unsafe { string(method) }?, unsafe { string(path) }?,
-            unsafe { string(body) }?, unsafe { string(session) }?, unsafe { string(unlock) }?,
+            unsafe { string(method) }?,
+            unsafe { string(path) }?,
+            unsafe { string(body) }?,
+            unsafe { string(session) }?,
+            unsafe { string(unlock) }?,
         ))
     })
 }
@@ -80,7 +85,10 @@ pub unsafe extern "C" fn lartheca_redeem(
 ) -> *mut c_char {
     response(|| {
         let h = unsafe { handle.as_ref() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
-        h.runtime.block_on(h.client.redeem(unsafe { string(path) }?, unsafe { string(body) }?))
+        h.runtime.block_on(
+            h.client
+                .redeem(unsafe { string(path) }?, unsafe { string(body) }?),
+        )
     })
 }
 
