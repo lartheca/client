@@ -20,6 +20,8 @@ char *lartheca_request(LarthecaHandle *handle, const char *method,
                        const char *session, const char *unlock);
 char *lartheca_redeem(LarthecaHandle *handle, const char *path,
                       const char *body);
+/* Returns an owned server ticket without a redemption secret. */
+char *lartheca_server_locator(LarthecaHandle *handle);
 void lartheca_disconnect(LarthecaHandle *handle);
 void lartheca_free(char *value);
 
