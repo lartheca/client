@@ -711,7 +711,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               description: provider.$3, transport: widget.transport,
               session: widget.session, unlock: widget.unlock,
             ),
-          const Text('Connection validation is not yet available.'),
+          const SizedBox(height: 8),
         ] else
           const Text('Configuration and connection testing are not yet available.'),
         for (final entry in entries.where((entry) => !metadata || (entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv')))
