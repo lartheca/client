@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/appearance/server_appearance.dart';
+import '../../core/appearance/appearance_assets.dart';
 import '../../core/design/media_design.dart';
 import '../home/native_home_screen.dart';
 import '../home/profile_avatars.dart';
@@ -26,6 +28,11 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   final _pin = TextEditingController();
   final _device = TextEditingController(text: 'Mac');
   ServerAppearance _appearance = ServerAppearance.defaults();
+  Uint8List? _logo;
+  Uint8List? _background;
+  AppearanceAssets? _appearanceAssets;
+  String? _appearanceAssetsSession;
+  int _appearanceGeneration = 0;
   bool _busy = false;
   bool _restorePending = true;
   bool _savedServer = false;
@@ -66,14 +73,27 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   }
 
   Future<void> _refreshAppearance(String session) async {
+    final generation = ++_appearanceGeneration;
     try {
       final result = await widget.transport.request(
         'GET', '/api/v1/appearance', session: session,
       );
       final appearance = ServerAppearance.parse(result['body']);
-      if (mounted && _session == session && result['status'] == 200 && appearance != null) {
-        setState(() => _appearance = appearance);
+      if (!mounted || _session != session || generation != _appearanceGeneration ||
+          result['status'] != 200 || appearance == null) return;
+      if (_appearanceAssetsSession != session) {
+        _appearanceAssets = AppearanceAssets(widget.transport, session);
+        _appearanceAssetsSession = session;
       }
+      final assets = _appearanceAssets!;
+      final logo = await assets.load(appearance.values['logo_asset']);
+      final background = await assets.load(appearance.values['background_asset']);
+      if (!mounted || _session != session || generation != _appearanceGeneration) return;
+      setState(() {
+        _appearance = appearance;
+        _logo = logo;
+        _background = background;
+      });
     } catch (_) {
       // Older servers and temporary outages retain the current appearance.
     }
@@ -367,6 +387,11 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
         _selected = null;
         _profiles = [];
         _appearance = ServerAppearance.defaults();
+        _appearanceGeneration++;
+        _appearanceAssets = null;
+        _appearanceAssetsSession = null;
+        _logo = null;
+        _background = null;
         _pin.clear();
         _password.clear();
       });
@@ -436,7 +461,6 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
   Widget _field(String label, TextEditingController controller, {
     bool secret = false,
     TextInputType? keyboard,
-    Iterable<String>? autofillHints,
     VoidCallback? submit,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: MediaDesign.space4),
@@ -447,7 +471,6 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
       autocorrect: false,
       enableSuggestions: false,
       keyboardType: keyboard,
-      autofillHints: autofillHints,
       textInputAction: submit == null ? TextInputAction.next : TextInputAction.done,
       onSubmitted: submit == null || _busy ? null : (_) => submit(),
       decoration: InputDecoration(labelText: label),
@@ -634,7 +657,13 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
     return Theme(
       data: theme,
       child: Builder(builder: (context) => Scaffold(
-        body: SafeArea(
+        body: DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.scaffoldBackgroundColor,
+            image: _background == null || theme.brightness == Brightness.light
+              ? null : _appearance.backgroundImage(MemoryImage(_background!)),
+          ),
+          child: SafeArea(
           child: LayoutBuilder(builder: (context, constraints) {
             final profileMode = session != null && !_restorePending;
             final inset = MediaDesign.pageInset(constraints.maxWidth);
@@ -648,19 +677,26 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Icon(Icons.play_circle_outline, color: theme.colorScheme.primary, size: 30),
-                        const SizedBox(width: MediaDesign.space3),
-                        Flexible(child: Text(_appearance.name,
-                          textAlign: TextAlign.center, maxLines: 2,
-                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+                        if (_logo != null)
+                          Image.memory(_logo!, width: _appearance.logoWidth,
+                            height: _appearance.logoHeight, fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => Icon(Icons.play_circle_outline,
+                              color: theme.colorScheme.primary, size: 30))
+                        else Icon(Icons.play_circle_outline, color: theme.colorScheme.primary, size: 30),
+                        if (_logo == null || _appearance.flag('show_service_name', true)) ...[
+                          const SizedBox(width: MediaDesign.space3),
+                          Flexible(child: Text(_appearance.name,
+                            textAlign: TextAlign.center, maxLines: 2,
+                            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800))),
+                        ],
                       ]),
                       const SizedBox(height: MediaDesign.space7),
-                      if (profileMode) _profileContent(context)
+                      if (profileMode && _background == null) _profileContent(context)
                       else Container(
                         padding: EdgeInsets.all(constraints.maxWidth < 400
                           ? MediaDesign.space5 : MediaDesign.space7),
                         decoration: _appearance.panelDecoration(theme.colorScheme),
-                        child: _connectionContent(context),
+                        child: profileMode ? _profileContent(context) : _connectionContent(context),
                       ),
                       if (_busy) ...[
                         const SizedBox(height: MediaDesign.space5),
@@ -681,6 +717,7 @@ class _NativeSetupScreenState extends State<NativeSetupScreen> {
               ),
             );
           }),
+        ),
         ),
       )),
     );
