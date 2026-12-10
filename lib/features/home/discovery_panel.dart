@@ -22,7 +22,6 @@ class DiscoveryPanel extends StatefulWidget {
     this.groupedSearch = false,
     this.homeShelf = false,
     this.onViewAll,
-    this.showAttribution = true,
   });
 
   final NativeTransport transport;
@@ -37,7 +36,6 @@ class DiscoveryPanel extends StatefulWidget {
   final bool groupedSearch;
   final bool homeShelf;
   final VoidCallback? onViewAll;
-  final bool showAttribution;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -739,10 +737,6 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (!_shelfMode && _page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
             child: Text(_label('Load more', 'Charger plus'))),
-        if (widget.showAttribution) ...[
-          const SizedBox(height: MediaDesign.space4),
-          Text(_label('This product uses the TMDB API but is not endorsed or certified by TMDB.', 'Ce produit utilise l’API TMDB, mais n’est ni approuvé ni certifié par TMDB.'), style: theme.textTheme.bodySmall),
-        ],
       ],
     );
   }
