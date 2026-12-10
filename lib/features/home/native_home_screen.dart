@@ -8,6 +8,7 @@ import '../../core/appearance/appearance_assets.dart';
 
 import '../../core/api/native_transport.dart';
 import 'theme_studio.dart';
+import 'profile_avatars.dart';
 
 class NativeHomeScreen extends StatefulWidget {
   const NativeHomeScreen({
@@ -49,6 +50,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   String? _accountCursor;
   List<Map<String, Object?>> _accounts = [];
   bool _loadingProfiles = false;
+  bool _savingAvatar = false;
   String? _profilesError;
   List<Map<String, Object?>> _ownProfiles = [];
   bool _savingLanguage = false;
@@ -241,6 +243,35 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  Future<void> _changeAvatar(Map<String, Object?> profile) async {
+    if (_savingAvatar || _loadingProfiles) return;
+    final id = profile['id'];
+    if (id is! String || id.isEmpty) return;
+    setState(() { _savingAvatar = true; _profilesError = null; });
+    try {
+      final avatar = await ProfileAvatars.pick(context, profile['avatar'],
+        profile['name']?.toString() ?? 'Profile');
+      if (!mounted || avatar == null) return;
+      final response = await widget.transport.request(
+        'PATCH', '/api/v1/profiles/${Uri.encodeComponent(id)}',
+        body: jsonEncode({'avatar': avatar}),
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      if (response['status'] == 204) {
+        await _loadOwnProfiles();
+      } else {
+        setState(() => _profilesError = response['status'] == 403
+            ? 'Unlock your main profile to change avatars.'
+            : 'Unable to save the avatar.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _profilesError = 'Unable to save the avatar.');
+    } finally {
+      if (mounted) setState(() => _savingAvatar = false);
+    }
+  }
+
   Future<void> _loadAccounts({bool more = false}) async {
     if (_loadingAccounts || !_authorized) return;
     if (more && _accountCursor == null) return;
@@ -286,14 +317,19 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         Expanded(child: Text('My profiles', style: theme.textTheme.titleLarge)),
         IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: 'Refresh profiles'),
       ]),
-      if (_loadingProfiles) const LinearProgressIndicator(),
+      if (_loadingProfiles || _savingAvatar) const LinearProgressIndicator(),
       if (_profilesError != null) Text(_profilesError!),
       for (final profile in _ownProfiles)
         Card(child: ListTile(
-          leading: const Icon(Icons.account_circle_outlined),
+          leading: CircleAvatar(
+            backgroundColor: ProfileAvatars.color(profile['avatar']),
+            child: Text(ProfileAvatars.symbol(profile['avatar'], profile['name']?.toString() ?? 'Profile'),
+              style: const TextStyle(fontSize: 24)),
+          ),
           title: Text(profile['name']?.toString() ?? 'Profile'),
           subtitle: Text(profile['is_main'] == true ? 'Main profile' : 'Secondary profile'),
-          trailing: Icon(profile['pin_required'] == true ? Icons.lock_outline : Icons.lock_open),
+          trailing: IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Change avatar',
+            onPressed: _savingAvatar || _loadingProfiles ? null : () => _changeAvatar(profile)),
         )),
       const SizedBox(height: 16),
       ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
