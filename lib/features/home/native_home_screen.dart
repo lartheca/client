@@ -10,6 +10,7 @@ import '../../core/api/native_transport.dart';
 import 'theme_studio.dart';
 import 'profile_avatars.dart';
 import 'create_profile_dialog.dart';
+import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'discovery_panel.dart';
@@ -715,6 +716,20 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     ],
   );
 
+  Future<void> _changePassword() async {
+    final changed = await showDialog<bool>(
+      context: context, barrierDismissible: false,
+      builder: (_) => ChangePasswordDialog(
+        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+        language: _appearance.string('default_language', 'en')),
+    );
+    if (!mounted || changed != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_accountLabel(
+      'Password changed. Other sessions were signed out.',
+      'Mot de passe modifié. Les autres sessions ont été déconnectées.'))));
+    await _loadOwnSessions();
+  }
+
   String _accountLabel(String en, String fr) =>
       _appearance.string('default_language', 'en') == 'fr' ? fr : en;
 
@@ -771,7 +786,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
 
       ]),
       2 => Column(children: [
-        unavailable(_accountLabel('Change password', 'Modifier le mot de passe'), pending, Icons.password),
+        ListTile(leading: const Icon(Icons.password),
+          title: Text(_accountLabel('Change password', 'Modifier le mot de passe')),
+          subtitle: Text(_accountLabel('Requires the unlocked main profile', 'Nécessite le profil principal déverrouillé')),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _signingOut ? null : _changePassword),
         ListTile(leading: const Icon(Icons.lock_outline),
           title: Text(_accountLabel('Lock profile', 'Verrouiller le profil')),
           onTap: _signingOut ? null : widget.onLock),
