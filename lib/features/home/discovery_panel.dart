@@ -246,6 +246,13 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   List<Map<Object?, Object?>> _detailRows(Object? value) =>
       value is List ? value.whereType<Map<Object?, Object?>>().toList() : [];
 
+  String _duration(int minutes) {
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return hours == 0 ? '$rest min' :
+        rest == 0 ? '${hours}h' : '${hours}h${rest.toString().padLeft(2, '0')} min';
+  }
+
   String _detailText(Object? value) =>
       value is String ? value : '';
 
@@ -311,7 +318,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       ],
       const SizedBox(height: 16),
       Wrap(spacing: 8, runSpacing: 8, children: [
-        if (runtime is int && runtime > 0) Chip(label: Text('$runtime min')),
+        if (runtime is int && runtime > 0) Chip(label: Text(_duration(runtime))),
         if (genres is List)
           for (final genre in genres.whereType<String>()) Chip(label: Text(genre)),
       ]),
@@ -409,9 +416,6 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                       },
                     ),
                     const SizedBox(height: 32),
-                    Text('Metadata & contributions', style: theme.textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
                     const SizedBox(height: 24),
                   ],
                 ),
