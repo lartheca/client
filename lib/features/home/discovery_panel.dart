@@ -14,6 +14,8 @@ class DiscoveryPanel extends StatefulWidget {
     required this.unlock,
     required this.kind,
     required this.language,
+    this.scrollController,
+    this.showHero = false,
   });
 
   final NativeTransport transport;
@@ -21,6 +23,8 @@ class DiscoveryPanel extends StatefulWidget {
   final String unlock;
   final String kind;
   final String language;
+  final ScrollController? scrollController;
+  final bool showHero;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -43,14 +47,26 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   @override
   void initState() {
     super.initState();
+    widget.scrollController?.addListener(_maybeLoadMore);
     _load();
   }
 
   @override
   void dispose() {
+    widget.scrollController?.removeListener(_maybeLoadMore);
     _debounce?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  void _maybeLoadMore() {
+    final scroll = widget.scrollController;
+    if (!mounted || scroll == null || !scroll.hasClients || _busy ||
+        _error != null || _debounce?.isActive == true || _queued ||
+        _items.isEmpty || _page >= _totalPages) return;
+    if (scroll.position.extentAfter < 700) {
+      unawaited(_load(page: _page + 1));
+    }
   }
 
   Future<void> _load({int page = 1, bool search = false}) async {
@@ -67,7 +83,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     setState(() {
       _busy = true;
       _error = null;
-      if (page == 1) _items = [];
+      if (page == 1) {
+        _items = [];
+        _page = 1;
+        _totalPages = 1;
+      }
     });
     try {
       final path = Uri(path: '/api/v1/discovery', queryParameters: {
@@ -86,7 +106,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             data['items'] is List) {
           final items = (data['items'] as List)
               .whereType<Map<Object?, Object?>>().toList();
-          _items = page == 1 ? items : [..._items, ...items];
+          if (page == 1) {
+            _items = items;
+          } else {
+            final seen = _items.map((item) => item['tmdb_id']).toSet();
+            _items = [..._items, ...items.where((item) => seen.add(item['tmdb_id']))];
+          }
           _page = page;
           _totalPages = data['total_pages'] is int
               ? data['total_pages'] as int : 1;
@@ -190,6 +215,44 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                   child: Icon(Icons.image_not_supported_outlined))),
         );
       },
+    );
+  }
+
+  Widget _featured(Map<Object?, Object?> item) {
+    final theme = Theme.of(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: AspectRatio(
+        aspectRatio: 2.0,
+        child: Stack(fit: StackFit.expand, children: [
+          _art(item['backdrop_id'], backdrop: true),
+          const DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerRight, end: Alignment.centerLeft,
+              colors: [Colors.transparent, Colors.black87],
+            ),
+          )),
+          Positioned.fill(child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Align(alignment: Alignment.bottomLeft, child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('FEATURED', style: TextStyle(color: Colors.white70)),
+                  const SizedBox(height: 8),
+                  Text(item['title']?.toString() ?? '', maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      color: Colors.white, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  FilledButton.icon(onPressed: () => _details(item),
+                    icon: const Icon(Icons.info_outline),
+                    label: const Text('View details')),
+                ]),
+            )),
+          )),
+        ]),
+      ),
     );
   }
 
@@ -475,6 +538,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             onPressed: _busy ? null : () => _load(),
             child: const Text('Retry'),
           )),
+        ],
+        if (widget.showHero && _query.isEmpty && _items.isNotEmpty) ...[
+          _featured(_items.first),
+          const SizedBox(height: 24),
         ],
         Text(_query.isEmpty ? 'Popular now' : 'Search results',
           style: theme.textTheme.titleMedium),
