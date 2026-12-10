@@ -109,7 +109,9 @@ void main() {
     expect(tester.widget<TextField>(fields.at(1)).obscureText, isTrue);
     await tester.enterText(fields.at(0), 'alex@example.invalid');
     await tester.enterText(fields.at(1), 'test-password');
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    final signIn = find.text('Sign in').last;
+    await tester.ensureVisible(signIn);
+    await tester.tap(signIn);
     await tester.pumpAndSettle();
     expect(find.text('Who is watching?'), findsOneWidget);
     expect(find.text('Alex'), findsOneWidget);
