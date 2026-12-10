@@ -76,6 +76,30 @@ pub unsafe extern "C" fn lartheca_request(
 }
 
 /// # Safety
+/// Handle is live and serialized. Body points to len readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lartheca_upload_chunk(
+    handle: *mut Handle,
+    path: *const c_char,
+    body: *const u8,
+    len: usize,
+    session: *const c_char,
+    unlock: *const c_char,
+) -> *mut c_char {
+    response(|| {
+        let h = unsafe { handle.as_ref() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
+        if body.is_null() || len == 0 || len > 512 * 1024 {
+            anyhow::bail!("invalid upload chunk");
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(body, len) };
+        h.runtime.block_on(h.client.upload_chunk(
+            unsafe { string(path) }?, bytes,
+            unsafe { string(session) }?, unsafe { string(unlock) }?,
+        ))
+    })
+}
+
+/// # Safety
 /// Same ownership and serialization requirements as lartheca_request.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lartheca_redeem(
