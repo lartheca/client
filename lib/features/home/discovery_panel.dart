@@ -226,8 +226,133 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     );
   }
 
+  Future<Map<Object?, Object?>> _fetchDetails(Map<Object?, Object?> item) async {
+    final id = item['tmdb_id'];
+    final kind = item['kind'] ?? widget.kind;
+    if (id is! int || id <= 0 || !['movie', 'series'].contains(kind)) {
+      throw StateError('Invalid media identifier');
+    }
+    final path = Uri(path: '/api/v1/discovery/$kind/$id',
+      queryParameters: {'language': widget.language}).toString();
+    final response = await widget.transport.request('GET', path,
+      session: widget.session, unlock: widget.unlock);
+    final data = response['body'];
+    if (response['status'] != 200 || data is! Map<Object?, Object?>) {
+      throw StateError('Details unavailable');
+    }
+    return data;
+  }
+
+  List<Map<Object?, Object?>> _detailRows(Object? value) =>
+      value is List ? value.whereType<Map<Object?, Object?>>().toList() : [];
+
+  String _detailText(Object? value) =>
+      value is String ? value : '';
+
+  Widget _relatedShelf(String title, List<Map<Object?, Object?>> items) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 32),
+      Text(title, style: Theme.of(context).textTheme.headlineSmall),
+      const SizedBox(height: 16),
+      SizedBox(height: 286, child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: items.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 16),
+        itemBuilder: (_, i) => SizedBox(width: 144, child: _poster(items[i])),
+      )),
+    ]);
+  }
+
+  Widget _castShelf(List<Map<Object?, Object?>> people) {
+    if (people.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 32),
+      Text('Cast', style: theme.textTheme.headlineSmall),
+      const SizedBox(height: 16),
+      SizedBox(height: 208, child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: people.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 16),
+        itemBuilder: (_, i) {
+          final person = people[i];
+          return SizedBox(width: 112, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(12),
+                child: SizedBox(width: 112, height: 142,
+                  child: _art(person['portrait_id']))),
+              const SizedBox(height: 8),
+              Text(_detailText(person['name']), maxLines: 1,
+                overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+              Text(_detailText(person['role']), maxLines: 2,
+                overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+            ],
+          ));
+        },
+      )),
+    ]);
+  }
+
+  Widget _enrichedDetails(Map<Object?, Object?> data) {
+    final theme = Theme.of(context);
+    final genres = data['genres'];
+    final studios = data['studios'];
+    final crew = _detailRows(data['crew']);
+    final original = _detailText(data['original_title']);
+    final collection = _detailText(data['collection']);
+    final tagline = _detailText(data['tagline']);
+    final runtime = data['runtime'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (tagline.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text(tagline, style: theme.textTheme.titleMedium?.copyWith(fontStyle: FontStyle.italic)),
+      ],
+      const SizedBox(height: 16),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (runtime is int && runtime > 0) Chip(label: Text('$runtime min')),
+        if (genres is List)
+          for (final genre in genres.whereType<String>()) Chip(label: Text(genre)),
+      ]),
+      if (original.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text('Original title: $original'),
+      ],
+      if (studios is List && studios.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Production: ${studios.whereType<String>().join(' · ')}'),
+      ],
+      if (collection.isNotEmpty) ...[
+        const SizedBox(height: 24),
+        Text('Collection', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 8),
+        Text(collection, style: theme.textTheme.titleMedium),
+      ],
+      _castShelf(_detailRows(data['cast'])),
+      if (crew.isNotEmpty) ...[
+        const SizedBox(height: 32),
+        Text('Crew', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        Wrap(spacing: 24, runSpacing: 16, children: [
+          for (final person in crew)
+            SizedBox(width: 200, child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_detailText(person['name']), style: theme.textTheme.titleSmall),
+                Text(_detailText(person['role']), style: theme.textTheme.bodySmall),
+              ],
+            )),
+        ]),
+      ],
+      _relatedShelf('Similar titles', _detailRows(data['similar'])),
+      _relatedShelf('Recommendations', _detailRows(data['recommendations'])),
+    ]);
+  }
+
   void _details(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
+    final details = _fetchDetails(item);
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (context) => Theme(
         data: theme,
@@ -238,6 +363,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 pinned: true,
                 expandedHeight: 420,
                 backgroundColor: theme.colorScheme.surface,
+                foregroundColor: Colors.white,
                 flexibleSpace: FlexibleSpaceBar(
                   background: Stack(fit: StackFit.expand, children: [
                     _art(item['backdrop_id'], backdrop: true),
@@ -268,8 +394,22 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     const SizedBox(height: 12),
                     Text(item['overview']?.toString() ?? '',
                       style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                    FutureBuilder<Map<Object?, Object?>>(
+                      future: details,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const Padding(padding: EdgeInsets.symmetric(vertical: 24),
+                            child: LinearProgressIndicator());
+                        }
+                        if (snapshot.hasError || !snapshot.hasData) {
+                          return const Padding(padding: EdgeInsets.symmetric(vertical: 24),
+                            child: Text('Additional metadata is temporarily unavailable.'));
+                        }
+                        return _enrichedDetails(snapshot.data!);
+                      },
+                    ),
                     const SizedBox(height: 32),
-                    Text('Metadata', style: theme.textTheme.titleMedium),
+                    Text('Metadata & contributions', style: theme.textTheme.titleMedium),
                     const SizedBox(height: 8),
                     const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
                     const SizedBox(height: 24),
