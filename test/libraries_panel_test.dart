@@ -95,8 +95,8 @@ void main() {
     expect(transport.library?['name'], 'Ma vidéothèque');
     await tester.tap(find.text('Ma vidéothèque'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Analyser / ajouter du contenu'));
-    await tester.tap(find.text('Analyser / ajouter du contenu'));
+    await tester.ensureVisible(find.text('Analyser la bibliothèque'));
+    await tester.tap(find.text('Analyser la bibliothèque'));
     await tester.pumpAndSettle();
     expect(find.text('Ajoutés : 1'), findsOneWidget);
     expect(find.text('Film de test'), findsOneWidget);
