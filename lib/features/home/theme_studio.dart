@@ -1,0 +1,254 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import '../../core/api/native_transport.dart';
+import '../../core/appearance/server_appearance.dart';
+
+class ThemeStudio extends StatefulWidget {
+  const ThemeStudio({
+    super.key,
+    required this.initial,
+    required this.transport,
+    required this.session,
+    required this.unlock,
+  });
+
+  final ServerAppearance initial;
+  final NativeTransport transport;
+  final String session;
+  final String unlock;
+
+  @override
+  State<ThemeStudio> createState() => _ThemeStudioState();
+}
+
+class _ThemeStudioState extends State<ThemeStudio> {
+  late Map<String, Object?> _draft = Map.of(widget.initial.values);
+  final _form = GlobalKey<FormState>();
+  int _generation = 0;
+  bool _publishing = false;
+  String? _message;
+
+  static const _palettes = {
+    'Cinema': ['#E50914', '#101010', '#252525', '#FFFFFF'],
+    'Midnight': ['#AD83FF', '#100D1C', '#302346', '#FFFFFF'],
+    'Ocean': ['#45A5FF', '#08192B', '#193B56', '#FFFFFF'],
+    'Forest': ['#51D9A2', '#0B1C17', '#204437', '#FFFFFF'],
+    'Ivory': ['#766047', '#F4F2ED', '#DCD7CD', '#222222'],
+    'Obsidian': ['#E8E8E8', '#080808', '#232323', '#FFFFFF'],
+  };
+
+  void _change(String key, Object? value) {
+    setState(() {
+      _draft[key] = value;
+      _message = null;
+    });
+  }
+
+  void _preset(String name) {
+    final colors = _palettes[name]!;
+    setState(() {
+      _draft.addAll({
+        'primary': colors[0], 'background': colors[1],
+        'surface': colors[2], 'text': colors[3],
+        'theme_mode': name == 'Ivory' ? 'light' : 'dark',
+      });
+      _generation++;
+      _message = null;
+    });
+  }
+
+  void _reset() {
+    setState(() {
+      _draft = {...ServerAppearance.defaults().values,
+        'revision': widget.initial.values['revision']};
+      _generation++;
+      _message = null;
+    });
+  }
+
+  Future<void> _publish() async {
+    if (_publishing || !(_form.currentState?.validate() ?? false)) return;
+    setState(() { _publishing = true; _message = null; });
+    try {
+      final result = await widget.transport.request(
+        'PUT', '/api/v1/appearance', body: jsonEncode(_draft),
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      final published = ServerAppearance.parse(result['body']);
+      if (result['status'] == 200 && published != null) {
+        Navigator.of(context).pop(published);
+        return;
+      }
+      setState(() => _message = switch (result['status']) {
+        403 => 'Administrator permission and a current main-profile unlock are required.',
+        409 => 'Another administrator changed the theme. Close the editor and reload before publishing.',
+        400 => 'The server rejected these settings.',
+        401 => 'Your session is no longer valid.',
+        _ => 'Publication failed. Your draft is still here.',
+      });
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Publication failed. Your draft is still here.');
+    } finally {
+      if (mounted) setState(() => _publishing = false);
+    }
+  }
+
+  Widget _text(String key, String title, int limit, {bool color = false, bool required = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        key: ValueKey('$key-$_generation'),
+        initialValue: _draft[key]?.toString() ?? '',
+        enabled: !_publishing,
+        maxLength: limit,
+        decoration: InputDecoration(labelText: title, border: const OutlineInputBorder(),
+          hintText: color ? '#RRGGBB (empty = default)' : null),
+        validator: (value) {
+          final text = value ?? '';
+          if (required && text.trim().isEmpty) return 'Required';
+          if (color && text.isNotEmpty && !RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(text)) {
+            return 'Use #RRGGBB';
+          }
+          return null;
+        },
+        onChanged: (value) {
+          if (color && value.isEmpty) {
+            setState(() => _draft.remove(key));
+          } else {
+            _change(key, value);
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _choice(String key, String label, List<String> options, String fallback) {
+    final value = _draft[key];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: InputDecorator(
+        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: options.contains(value) ? value as String : fallback,
+            isExpanded: true,
+            items: [for (final option in options) DropdownMenuItem(value: option, child: Text(option))],
+            onChanged: _publishing ? null : (value) => _change(key, value),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _preview() {
+    final appearance = ServerAppearance(_draft);
+    final theme = appearance.theme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Builder(builder: (context) => Material(
+        color: theme.scaffoldBackgroundColor,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(appearance.name, style: theme.textTheme.headlineSmall?.copyWith(
+                color: ServerAppearance.readable(theme.scaffoldBackgroundColor, theme.colorScheme.primary))),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, children: [
+                for (final title in ['Streaming', 'Account', 'Server'])
+                  Chip(label: Text(title)),
+              ]),
+              if (appearance.flag('show_hero', true))
+                Container(
+                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  constraints: BoxConstraints(minHeight: switch (appearance.string('hero_height', 'medium')) {
+                    'small' => 80, 'large' => 180, _ => 120,
+                  }),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(appearance.radius)),
+                  child: Text(appearance.string('tagline', 'Your personal media collection'),
+                    style: theme.textTheme.titleLarge?.copyWith(color: theme.colorScheme.onPrimaryContainer)),
+                ),
+              FilledButton(onPressed: () {}, child: const Text('Button preview')),
+              const SizedBox(height: 12),
+              Text('Navigation: ${appearance.string('navigation', 'adaptive')}', style: theme.textTheme.bodyMedium),
+            ],
+          ),
+        ),
+      )),
+    );
+  }
+
+  Widget _editor() => Form(
+    key: _form,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Presets', style: Theme.of(context).textTheme.titleLarge),
+        Wrap(spacing: 8, children: [
+          for (final name in _palettes.keys)
+            ActionChip(label: Text(name), onPressed: _publishing ? null : () => _preset(name)),
+        ]),
+        const SizedBox(height: 20),
+        Text('Identity', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        _text('name', 'Service name', 64, required: true),
+        _text('tagline', 'Tagline', 160),
+        Text('Colors', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
+          _text(key, key, 7, color: true),
+        _choice('theme_mode', 'Theme mode', ['dark', 'light', 'system'], 'dark'),
+        Text('Navigation and buttons', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 12),
+        _choice('navigation', 'Desktop navigation', ['adaptive', 'top', 'left', 'bottom'], 'adaptive'),
+        _choice('navigation_mobile', 'Mobile navigation', ['adaptive', 'top', 'bottom'], 'adaptive'),
+        _choice('button_shape', 'Button shape', ['square', 'rounded', 'pill'], 'rounded'),
+        _choice('button_size', 'Button size', ['compact', 'normal', 'large'], 'normal'),
+        Text('Streaming home', style: Theme.of(context).textTheme.titleLarge),
+        SwitchListTile(
+          title: const Text('Show hero banner'),
+          value: _draft['show_hero'] != false,
+          onChanged: _publishing ? null : (value) => _change('show_hero', value),
+        ),
+        _choice('hero_height', 'Hero height', ['small', 'medium', 'large'], 'medium'),
+        if (_message != null) Padding(padding: const EdgeInsets.all(12), child: Text(_message!)),
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_publishing,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('Theme Studio')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const Text('Preview changes locally, then publish to connected clients.'),
+          const SizedBox(height: 16),
+          _preview(),
+          const SizedBox(height: 24),
+          _editor(),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
+            OutlinedButton(onPressed: _publishing ? null : _reset, child: const Text('Reset draft')),
+            OutlinedButton(onPressed: _publishing ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            FilledButton(onPressed: _publishing ? null : _publish,
+              child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
+          ]),
+        ),
+      ),
+    ),
+  );
+}
