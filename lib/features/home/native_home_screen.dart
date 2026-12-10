@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import '../../core/appearance/server_appearance.dart';
 
 import '../../core/api/native_transport.dart';
 
@@ -27,6 +30,9 @@ class NativeHomeScreen extends StatefulWidget {
 }
 
 class _NativeHomeScreenState extends State<NativeHomeScreen> {
+  ServerAppearance _appearance = ServerAppearance.defaults();
+  Timer? _appearanceTimer;
+  bool _fetchingAppearance = false;
   int _tab = 0;
   int _universe = 0;
   bool _authorized = false;
@@ -49,6 +55,29 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void initState() {
     super.initState();
     _loadDevices();
+    _loadAppearance();
+    _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
+  }
+
+  @override
+  void dispose() {
+    _appearanceTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadAppearance() async {
+    if (_fetchingAppearance) return;
+    _fetchingAppearance = true;
+    try {
+      final response = await widget.transport.request('GET', '/api/v1/appearance', session: widget.session);
+      if (!mounted || response['status'] != 200) return;
+      final appearance = ServerAppearance.parse(response['body']);
+      if (appearance != null) setState(() => _appearance = appearance);
+    } catch (_) {
+      // Preserve the last successful appearance during temporary outages.
+    } finally {
+      _fetchingAppearance = false;
+    }
   }
 
   Future<void> _loadDevices() async {
@@ -97,7 +126,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
-  Widget _streaming() => ListView(
+  Widget _streaming(ThemeData theme) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
       Wrap(
@@ -114,13 +143,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         ],
       ),
       const SizedBox(height: 24),
-      Container(
-        constraints: const BoxConstraints(minHeight: 220),
+      if (_appearance.flag('show_hero', true)) Container(
+        constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
         padding: const EdgeInsets.all(32),
         decoration: BoxDecoration(
           gradient: LinearGradient(colors: [
-            Theme.of(context).colorScheme.primaryContainer,
-            Theme.of(context).colorScheme.surfaceContainerHighest,
+            theme.colorScheme.primaryContainer,
+            theme.colorScheme.surfaceContainerHighest,
           ]),
           borderRadius: BorderRadius.circular(20),
         ),
@@ -130,14 +159,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             Icon(_universes[_universe].$2, size: 44),
             const SizedBox(height: 16),
             Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
-              style: Theme.of(context).textTheme.headlineMedium),
+              style: theme.textTheme.headlineMedium),
             const SizedBox(height: 12),
-            const Text('Your personal media collection'),
+            Text(_appearance.string('tagline', 'Your personal media collection')),
           ],
         ),
       ),
       const SizedBox(height: 28),
-      Text('Your library', style: Theme.of(context).textTheme.titleLarge),
+      Text('Your library', style: theme.textTheme.titleLarge),
       const SizedBox(height: 12),
       const Text('The media catalog is not connected yet. No sample titles are displayed.'),
     ],
@@ -181,33 +210,65 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     ],
   );
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('LARTHECA', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
-      actions: [
-        IconButton(onPressed: _signingOut ? null : widget.onLock, icon: const Icon(Icons.lock_outline), tooltip: 'Lock profile'),
-      ],
-    ),
-    body: Column(
-      children: [
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          children: [
-            ChoiceChip(label: const Text('Streaming'), selected: _tab == 0, onSelected: (_) => setState(() => _tab = 0)),
-            ChoiceChip(label: const Text('Account settings'), selected: _tab == 1, onSelected: (_) => setState(() => _tab = 1)),
-            if (_authorized)
-              ChoiceChip(label: const Text('Server administration'), selected: _tab == 2, onSelected: (_) => setState(() => _tab = 2)),
-          ],
+  Widget _navigation({required bool vertical}) {
+    final entries = [
+      (0, 'Streaming', Icons.play_circle_outline),
+      (1, 'Account settings', Icons.person_outline),
+      if (_authorized) (2, 'Server administration', Icons.dns_outlined),
+    ];
+    final children = [
+      for (final entry in entries)
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: ChoiceChip(
+            avatar: Icon(entry.$3),
+            label: Text(entry.$2),
+            selected: _tab == entry.$1,
+            onSelected: (_) => setState(() => _tab = entry.$1),
+          ),
         ),
-        const Divider(),
-        Expanded(child: switch (_tab) {
+    ];
+    return vertical
+        ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: children)
+        : Wrap(alignment: WrapAlignment.center, children: children);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = _appearance.theme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Builder(builder: (context) {
+        final narrow = MediaQuery.sizeOf(context).width < 700;
+        final preferred = _appearance.string(narrow ? 'navigation_mobile' : 'navigation', 'adaptive');
+        final placement = preferred == 'adaptive' ? (narrow ? 'bottom' : 'top') :
+            preferred == 'left' && narrow ? 'bottom' : preferred;
+        final page = switch (_tab) {
           1 => _account(),
           2 when _authorized => _administration(),
-          _ => _streaming(),
-        }),
-      ],
-    ),
-  );
+          _ => _streaming(theme),
+        };
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(_appearance.name, style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2)),
+            actions: [
+              IconButton(onPressed: _signingOut ? null : widget.onLock,
+                icon: const Icon(Icons.lock_outline), tooltip: 'Lock profile'),
+            ],
+          ),
+          body: placement == 'left'
+            ? Row(children: [
+                SizedBox(width: 230, child: SingleChildScrollView(child: _navigation(vertical: true))),
+                const VerticalDivider(width: 1),
+                Expanded(child: page),
+              ])
+            : Column(children: [
+                if (placement != 'bottom') _navigation(vertical: false),
+                Expanded(child: page),
+                if (placement == 'bottom') SafeArea(top: false, child: _navigation(vertical: false)),
+              ]),
+        );
+      }),
+    );
+  }
 }
