@@ -13,6 +13,7 @@ import 'create_profile_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'discovery_panel.dart';
+import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
 
 class NativeHomeScreen extends StatefulWidget {
@@ -922,7 +923,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = _appearance.theme(Theme.of(context));
+    final theme = MediaDesign.components(_appearance.theme(Theme.of(context)));
     return Theme(
       data: theme,
       child: Builder(builder: (context) {
