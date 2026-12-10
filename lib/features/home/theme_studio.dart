@@ -310,6 +310,15 @@ class _ThemeStudioState extends State<ThemeStudio> {
     );
   }
 
+  Widget _range(String key, String label, double value, double min, double max, int divisions, {bool percent = false}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('$label: ${percent ? (value * 100).round() : value.round()}${percent ? '%' : ' px'}'),
+      Slider(value: value, min: min, max: max, divisions: divisions,
+        onChanged: _blocked ? null : (next) => _change(key, next)),
+    ],
+  );
+
   Widget _choice(String key, String label, List<String> options, String fallback) {
     final value = _draft[key];
     return Padding(
@@ -342,7 +351,8 @@ class _ThemeStudioState extends State<ThemeStudio> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_images[_draft['logo_asset']] != null)
-                Image.memory(_images[_draft['logo_asset']]!, height: 48, alignment: Alignment.centerLeft,
+                Image.memory(_images[_draft['logo_asset']]!, height: appearance.logoHeight, width: appearance.logoWidth, fit: BoxFit.contain,
+                  alignment: switch (appearance.logoAlignment) { MainAxisAlignment.center => Alignment.center, MainAxisAlignment.end => Alignment.centerRight, _ => Alignment.centerLeft },
                   errorBuilder: (_, __, ___) => const SizedBox.shrink()),
               Text(appearance.name, style: theme.textTheme.headlineSmall?.copyWith(
                 color: ServerAppearance.readable(theme.scaffoldBackgroundColor, theme.colorScheme.primary))),
@@ -358,13 +368,13 @@ class _ThemeStudioState extends State<ThemeStudio> {
                     'small' => 80, 'large' => 180, _ => 120,
                   }),
                   padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: theme.colorScheme.primaryContainer,
-                    image: _images[_draft['background_asset']] == null ? null : DecorationImage(
-                      image: MemoryImage(_images[_draft['background_asset']]!), fit: BoxFit.cover,
-                      colorFilter: const ColorFilter.mode(Colors.black54, BlendMode.darken)),
-                    borderRadius: BorderRadius.circular(appearance.radius)),
+                  decoration: _images[_draft['background_asset']] == null
+                    ? appearance.panelDecoration(theme.colorScheme)
+                    : BoxDecoration(color: Colors.black,
+                        image: appearance.backgroundImage(MemoryImage(_images[_draft['background_asset']]!)),
+                        borderRadius: BorderRadius.circular(appearance.panelRadius)),
                   child: Text(appearance.string('tagline', 'Your personal media collection'),
-                    style: theme.textTheme.titleLarge?.copyWith(color: _images[_draft['background_asset']] != null ? Colors.white : theme.colorScheme.onPrimaryContainer)),
+                    style: theme.textTheme.titleLarge?.copyWith(color: _images[_draft['background_asset']] != null ? Colors.white : theme.colorScheme.onSurface)),
                 ),
               FilledButton(onPressed: () {}, child: const Text('Button preview')),
               const SizedBox(height: 12),
@@ -393,7 +403,15 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _text('tagline', 'Tagline', 160),
         _text('welcome_message', 'Profile welcome message', 240),
         _imageField('logo_asset', 'Service logo'),
+        _range('logo_width', 'Logo width', ServerAppearance(_draft).logoWidth, 32, 160, 32),
+        _range('logo_height', 'Logo height', ServerAppearance(_draft).logoHeight, 20, 56, 18),
+        _choice('logo_alignment', 'Logo alignment', ['start', 'center', 'end'], 'start'),
+        SwitchListTile(title: const Text('Show service name'), value: _draft['show_service_name'] != false,
+          onChanged: _blocked ? null : (value) => _change('show_service_name', value)),
         _imageField('background_asset', 'Streaming background'),
+        _choice('background_fit', 'Background fit', ['cover', 'contain', 'fill'], 'cover'),
+        _choice('background_alignment', 'Background alignment', ['center', 'top', 'bottom', 'left', 'right'], 'center'),
+        _range('background_dimming', 'Background dimming', ServerAppearance(_draft).backgroundDimming, 0.55, 0.95, 8, percent: true),
         const Text('PNG/JPEG, maximum 512 KiB. Uploaded images are stored on the server; publishing activates them.'),
         if (_uploading) const LinearProgressIndicator(),
         Text('Typography and profiles', style: Theme.of(context).textTheme.titleLarge),
@@ -405,6 +423,8 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('avatar_shape', 'Profile avatar shape', ['square', 'rounded', 'circle'], 'rounded'),
         _choice('avatar_size', 'Profile avatar size', ['small', 'medium', 'large'], 'medium'),
         _choice('motion', 'Animation intensity', ['none', 'subtle', 'full'], 'subtle'),
+        Text('Visual style', style: Theme.of(context).textTheme.titleLarge),
+        _choice('visual_style', 'Interface style', ServerAppearance.visualStyles, 'cinema'),
         Text('Colors', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
