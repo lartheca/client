@@ -1,4 +1,5 @@
 import Cocoa
+import AppIntents
 import UniformTypeIdentifiers
 import FlutterMacOS
 import Security
@@ -213,6 +214,34 @@ private final class NativeTransport: @unchecked Sendable {
       }
       DispatchQueue.main.async { result(value) }
     }
+  }
+}
+
+// The first shortcut opens the app only. It never grants access to a profile,
+// exports media metadata or performs an authenticated operation in the background.
+@available(macOS 13.0, *)
+struct OpenLarthecaIntent: AppIntent {
+  static let title: LocalizedStringResource = "Open Lartheca"
+  static let description = IntentDescription("Open the Lartheca client and use its normal authentication flow.")
+  static let openAppWhenRun = true
+
+  @MainActor
+  func perform() async throws -> some IntentResult {
+    NSApp.activate(ignoringOtherApps: true)
+    NSApp.windows.first(where: { $0 is MainFlutterWindow })?.makeKeyAndOrderFront(nil)
+    return .result()
+  }
+}
+
+@available(macOS 13.0, *)
+struct LarthecaShortcuts: AppShortcutsProvider {
+  static var appShortcuts: [AppShortcut] {
+    AppShortcut(
+      intent: OpenLarthecaIntent(),
+      phrases: ["Open \(.applicationName)", "Ouvre \(.applicationName)"],
+      shortTitle: "Open Lartheca",
+      systemImageName: "play.rectangle"
+    )
   }
 }
 
