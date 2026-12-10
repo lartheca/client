@@ -50,6 +50,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   int _universe = 0;
   bool _authorized = false;
   bool _loading = true;
+  bool _mutatingDevice = false;
+  String? _deviceMessage;
   bool _signingOut = false;
   List<Map<String, Object?>> _devices = [];
   String? _error;
@@ -146,6 +148,395 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         _error = 'Server permissions could not be checked.';
       });
     }
+  }
+
+  Future<void> _changeDevice(Map<String, Object?> device, bool revoke) async {
+    if (_mutatingDevice || _loading || !_authorized) return;
+    final id = device['id'];
+    final status = device['status'];
+    if (id is! String || !RegExp(r'^[a-f0-9-]{36}
+    if (_signingOut) return;
+    setState(() => _signingOut = true);
+    try {
+      await widget.onSignOut();
+      try { await widget.transport.applyBranding('Lartheca', null); } catch (_) {}
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
+
+  Widget _streaming(ThemeData theme) => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final key in _appearance.universeOrder)
+            ChoiceChip(
+              avatar: Icon(_universes[ServerAppearance.universeKeys.indexOf(key)].$2, size: 18),
+              label: Text(_universes[ServerAppearance.universeKeys.indexOf(key)].$1),
+              selected: _universe == ServerAppearance.universeKeys.indexOf(key),
+              onSelected: (_) => setState(() => _universe = ServerAppearance.universeKeys.indexOf(key)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      if (_appearance.flag('show_hero', true)) Container(
+        constraints: BoxConstraints(minHeight: switch (_appearance.string('hero_height', 'medium')) { 'small' => 150, 'large' => 320, _ => 220 }),
+        padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+        decoration: _background == null
+          ? _appearance.panelDecoration(theme.colorScheme)
+          : BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(_appearance.panelRadius),
+              image: _appearance.backgroundImage(MemoryImage(_background!)),
+            ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(_universes[_universe].$2, size: 44,
+              color: _background == null ? theme.colorScheme.onSurface : Colors.white),
+            const SizedBox(height: 16),
+            Text(_universe == 0 ? 'Welcome, ${widget.profileName}' : _universes[_universe].$1,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontSize: 28 * _appearance.textScale, fontWeight: FontWeight.w600,
+                color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
+            const SizedBox(height: 12),
+            Text(_appearance.string('tagline', 'Your personal media collection'),
+              style: TextStyle(color: _background == null ? theme.colorScheme.onSurface : Colors.white)),
+          ],
+        ),
+      ),
+      const SizedBox(height: 28),
+      Text('Your library', style: theme.textTheme.titleLarge),
+      const SizedBox(height: 12),
+      const Text('The media catalog is not connected yet. No sample titles are displayed.'),
+    ],
+  );
+
+  Widget _account(ThemeData theme) => ListView(
+    padding: const EdgeInsets.all(24),
+    children: [
+      Text('Account settings', style: theme.textTheme.headlineMedium),
+      const SizedBox(height: 16),
+      ListTile(leading: const Icon(Icons.person_outline), title: Text(widget.profileName), subtitle: Text(widget.email)),
+      ListTile(leading: const Icon(Icons.lock_outline), title: const Text('Lock profile'), onTap: _signingOut ? null : widget.onLock),
+      ListTile(leading: const Icon(Icons.logout), title: const Text('Sign out'), onTap: _signingOut ? null : _signOut),
+      if (_signingOut) const LinearProgressIndicator(),
+      if (_error != null) Text(_error!),
+      if (!_authorized && !_loading) TextButton(onPressed: _loadDevices, child: const Text('Retry server permission check')),
+    ],
+  );
+
+  Future<void> _openThemeStudio() async {
+    if (_editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
+    _editingAppearance = true;
+    try {
+      final result = await Navigator.of(context).push<ServerAppearance>(
+        MaterialPageRoute(builder: (_) => ThemeStudio(
+          initial: _appearance, transport: widget.transport,
+          session: widget.session, unlock: widget.unlock,
+        )),
+      );
+      if (mounted && result != null) {
+        final logo = await _assets.load(result.values['logo_asset']);
+        final background = await _assets.load(result.values['background_asset']);
+        if (mounted) setState(() {
+          _appearance = result;
+          _logo = logo;
+          _background = background;
+        });
+      }
+    } finally {
+      _editingAppearance = false;
+      if (mounted) await _loadAppearance();
+    }
+  }
+
+  Future<void> _saveDefaultLanguage(String language) async {
+    if (_savingLanguage || _editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
+    setState(() { _savingLanguage = true; _languageMessage = null; });
+    _editingAppearance = true;
+    try {
+      final result = await widget.transport.request(
+        'PUT', '/api/v1/appearance',
+        body: jsonEncode({..._appearance.values, 'default_language': language}),
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      final published = ServerAppearance.parse(result['body']);
+      setState(() {
+        if (result['status'] == 200 && published != null) {
+          _appearance = published;
+          _languageMessage = 'Default language saved. Translation coverage is still limited.';
+        } else {
+          _languageMessage = switch (result['status']) {
+            403 => 'Administrator permission and an unlocked main profile are required.',
+            409 => 'Settings changed elsewhere. Refresh and retry.',
+            _ => 'Unable to save the default language.',
+          };
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _languageMessage = 'Unable to save the default language.');
+    } finally {
+      _editingAppearance = false;
+      if (mounted) {
+        setState(() => _savingLanguage = false);
+        await _loadAppearance();
+      }
+    }
+  }
+
+  Widget _administration(ThemeData theme) {
+    final sections = [
+      ('Overview', Icons.dashboard_outlined),
+      ('Devices', Icons.devices_outlined),
+      ('Appearance', Icons.palette_outlined),
+      ('Languages', Icons.language),
+    ];
+    Widget content;
+    if (_adminSection == 1) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text('Managed devices', style: theme.textTheme.headlineSmall)),
+          IconButton(onPressed: _loading ? null : _loadDevices, icon: const Icon(Icons.refresh), tooltip: 'Refresh devices'),
+        ]),
+        const SizedBox(height: 12),
+        if (_loading) const LinearProgressIndicator(),
+        if (_error != null) Text(_error!),
+        if (_deviceMessage != null) Text(_deviceMessage!),
+        if (_mutatingDevice) const LinearProgressIndicator(),
+        for (final device in _devices) _deviceCard(device),
+        if (!_loading && _devices.isEmpty) const Text('No managed devices.'),
+        const SizedBox(height: 16),
+        const Text('Approval status is not a live connectivity indicator.'),
+      ]);
+    } else if (_adminSection == 3) {
+      final language = _appearance.string('default_language', 'en');
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Languages', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        const Text('Default interface language for accounts without a personal preference.'),
+        const SizedBox(height: 16),
+        DropdownButtonFormField<String>(
+          key: ValueKey(language),
+          initialValue: _languages.containsKey(language) ? language : 'en',
+          decoration: const InputDecoration(labelText: 'Default language', border: OutlineInputBorder()),
+          items: [for (final entry in _languages.entries)
+            DropdownMenuItem(value: entry.key, child: Text(entry.value))],
+          onChanged: _savingLanguage || !_appearanceAvailable ? null : (value) {
+            if (value != null) _saveDefaultLanguage(value);
+          },
+        ),
+        if (_savingLanguage) const LinearProgressIndicator(),
+        if (_languageMessage != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_languageMessage!)),
+        const SizedBox(height: 16),
+        const Text('This preference is stored on the server. Full interface translations are not yet available.'),
+      ]);
+    } else if (_adminSection == 2) {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Appearance', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        Card(child: ListTile(
+          leading: const Icon(Icons.palette_outlined),
+          title: const Text('Theme Studio'),
+          subtitle: Text(_appearanceAvailable ? 'Identity, colors, style and layout' : 'Appearance API unavailable'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _appearanceAvailable ? _openThemeStudio : null,
+        )),
+      ]);
+    } else {
+      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('Server overview', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 16),
+        const Card(child: ListTile(leading: Icon(Icons.check_circle_outline),
+          title: Text('Connected via iroh'), subtitle: Text('Authenticated client connection'))),
+        Wrap(spacing: 12, runSpacing: 12, children: [
+          for (final status in ['pending', 'approved', 'revoked'])
+            SizedBox(width: 150, child: Card(child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_loading || _error != null ? '—' : '${_devices.where((d) => d['status'] == status).length}',
+                  style: theme.textTheme.headlineMedium),
+                Text(status),
+              ]),
+            ))),
+        ]),
+        const SizedBox(height: 12),
+        const Text('Counts include only devices you are authorized to manage.'),
+      ]);
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 760;
+      final panel = ListView(padding: const EdgeInsets.all(24), children: [
+        if (!wide) ...[
+          DropdownButton<int>(value: _adminSection, isExpanded: true,
+            items: [for (var i = 0; i < sections.length; i++)
+              DropdownMenuItem(value: i, child: Text(sections[i].$1))],
+            onChanged: (i) { if (i != null) setState(() => _adminSection = i); }),
+          const SizedBox(height: 16),
+        ],
+        content,
+      ]);
+      if (!wide) return panel;
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 220, child: ListView(padding: const EdgeInsets.all(12), children: [
+          const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
+          for (var i = 0; i < sections.length; i++)
+            ListTile(selected: _adminSection == i, leading: Icon(sections[i].$2),
+              title: Text(sections[i].$1), onTap: () => setState(() => _adminSection = i)),
+        ])),
+        const VerticalDivider(width: 1),
+        Expanded(child: panel),
+      ]);
+    });
+  }
+
+  Widget _navigation({required bool vertical}) {
+    final entries = [
+      (0, 'Streaming', Icons.play_circle_outline),
+      (1, 'Account settings', Icons.person_outline),
+      if (_authorized) (2, 'Server administration', Icons.dns_outlined),
+    ];
+    final children = [
+      for (final entry in entries)
+        Padding(
+          padding: const EdgeInsets.all(4),
+          child: TextButton.icon(
+            icon: Icon(entry.$3, size: 20),
+            label: Text(entry.$2),
+            style: TextButton.styleFrom(
+              foregroundColor: _tab == entry.$1
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.onSurface,
+            ),
+            onPressed: () => setState(() => _tab = entry.$1),
+          ),
+        ),
+    ];
+    return vertical
+        ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: children)
+        : Wrap(alignment: WrapAlignment.center, children: children);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = _appearance.theme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Builder(builder: (context) {
+        final narrow = MediaQuery.sizeOf(context).width < 700;
+        final preferred = _appearance.string(narrow ? 'navigation_mobile' : 'navigation', 'adaptive');
+        final placement = preferred == 'adaptive' ? (narrow ? 'bottom' : 'top') :
+            preferred == 'left' && narrow ? 'bottom' : preferred;
+        final page = switch (_tab) {
+          1 => _account(theme),
+          2 when _authorized => _administration(theme),
+          _ => _streaming(theme),
+        };
+        return Scaffold(
+          appBar: AppBar(
+            toolbarHeight: _appearance.logoHeight + 16 > 56 ? _appearance.logoHeight + 16 : 56,
+            title: Row(mainAxisAlignment: _appearance.logoAlignment, children: [
+              if (_logo != null) ...[
+                Image.memory(_logo!, height: _appearance.logoHeight, width: _appearance.logoWidth, fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => Text(_appearance.name)),
+                if (_appearance.flag('show_service_name', true)) const SizedBox(width: 12),
+              ],
+              if (_logo == null || _appearance.flag('show_service_name', true))
+                Flexible(child: Text(_appearance.name, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2))),
+            ]),
+            actions: [
+              IconButton(onPressed: _signingOut ? null : widget.onLock,
+                icon: const Icon(Icons.lock_outline), tooltip: 'Lock profile'),
+            ],
+          ),
+          body: placement == 'left'
+            ? Row(children: [
+                SizedBox(width: 230, child: SingleChildScrollView(child: _navigation(vertical: true))),
+                const VerticalDivider(width: 1),
+                Expanded(child: page),
+              ])
+            : Column(children: [
+                if (placement != 'bottom') _navigation(vertical: false),
+                Expanded(child: page),
+                if (placement == 'bottom') SafeArea(top: false, child: _navigation(vertical: false)),
+              ]),
+        );
+      }),
+    );
+  }
+}
+).hasMatch(id)) return;
+    if (revoke ? !['pending', 'approved'].contains(status) : status != 'pending') return;
+    setState(() { _mutatingDevice = true; _deviceMessage = null; });
+    try {
+      final name = device['name']?.toString() ?? 'Device';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(revoke ? 'Revoke device access?' : 'Approve device?'),
+          content: Text(revoke
+            ? 'Revoke access for $name? All its sessions will be invalidated. This is permanent for this device identity and may disconnect your current device.'
+            : 'Allow $name to authenticate to this server? Approve only devices you recognize.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+              child: Text(revoke ? 'Revoke access' : 'Approve')),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      final action = revoke ? 'revoke' : 'approve';
+      final result = await widget.transport.request(
+        'POST', '/api/v1/devices/${Uri.encodeComponent(id)}/$action',
+        session: widget.session, unlock: widget.unlock,
+      );
+      if (!mounted) return;
+      if (result['status'] == 204) {
+        setState(() => _deviceMessage = revoke ? 'Device access revoked.' : 'Device approved.');
+        await _loadDevices();
+      } else if (result['status'] == 401) {
+        widget.onLock();
+      } else {
+        setState(() => _deviceMessage = result['status'] == 403
+          ? 'Operation denied. Check permissions or unlock your main profile again.'
+          : 'Device operation failed. Refresh the list before retrying.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _deviceMessage = 'Device operation failed. Refresh the list before retrying.');
+    } finally {
+      if (mounted) setState(() => _mutatingDevice = false);
+    }
+  }
+
+  Widget _deviceCard(Map<String, Object?> device) {
+    final status = device['status']?.toString() ?? 'unknown';
+    return Card(child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.devices),
+          title: Text(device['name']?.toString() ?? 'Device'),
+          subtitle: Text(device['platform']?.toString() ?? ''),
+          trailing: Chip(label: Text(status)),
+        ),
+        Text(device['shared'] == true ? 'Shared device' : 'Personal device'),
+        Text(device['locked_account_id'] == null ? 'No account lock' : 'Locked to an account'),
+        if (status == 'pending' || status == 'approved')
+          Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+            if (status == 'pending')
+              FilledButton(onPressed: _loading || _mutatingDevice ? null : () => _changeDevice(device, false),
+                child: const Text('Approve')),
+            OutlinedButton(onPressed: _loading || _mutatingDevice ? null : () => _changeDevice(device, true),
+              child: Text(status == 'pending' ? 'Reject permanently' : 'Revoke access')),
+          ]),
+      ]),
+    ));
   }
 
   Future<void> _signOut() async {
