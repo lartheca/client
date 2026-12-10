@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -31,6 +33,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Timer? _debounce;
   int _generation = 0;
   bool _queued = false;
+  final Map<String, Future<Uint8List?>> _artwork = {};
+  Future<void> _artworkTail = Future<void>.value();
   String? _error;
   bool _busy = false;
   int _page = 1;
@@ -137,29 +141,133 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     };
   }
 
+  Future<Uint8List?> _image(Object? id) {
+    if (id is! String || !RegExp(r'^[a-f0-9]{64}$').hasMatch(id)) {
+      return Future.value(null);
+    }
+    final existing = _artwork[id];
+    if (existing != null) return existing;
+    if (_artwork.length >= 64) _artwork.remove(_artwork.keys.first);
+    final future = _artworkTail.then<Uint8List?>((_) async {
+      if (!mounted) return null;
+      try {
+        final response = await widget.transport.request(
+          'GET', '/api/v1/discovery/artwork/$id',
+          session: widget.session, unlock: widget.unlock,
+        );
+        final body = response['body'];
+        if (response['status'] != 200 || body is! Map<Object?, Object?> ||
+            !['image/jpeg', 'image/png'].contains(body['media_type'])) return null;
+        final data = body['data'];
+        if (data is! String || data.length > 699052) return null;
+        final bytes = base64Decode(data);
+        return bytes.isNotEmpty && bytes.length <= 512 * 1024 ? bytes : null;
+      } catch (_) {
+        return null;
+      }
+    });
+    _artworkTail = future.then<void>((_) {});
+    _artwork[id] = future;
+    return future;
+  }
+
+  Widget _art(Object? id, {bool backdrop = false}) {
+    final colors = Theme.of(context).colorScheme;
+    return FutureBuilder<Uint8List?>(
+      future: _image(id),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        return ColoredBox(
+          color: colors.surfaceContainerHigh,
+          child: bytes == null
+            ? Center(child: Icon(widget.kind == 'movie'
+                ? Icons.movie_outlined : Icons.tv,
+              size: 36, color: colors.onSurfaceVariant))
+            : Image.memory(bytes, fit: BoxFit.cover,
+                width: double.infinity, height: double.infinity,
+                cacheWidth: backdrop ? 780 : 342,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(Icons.image_not_supported_outlined))),
+        );
+      },
+    );
+  }
+
+  Widget _poster(Map<Object?, Object?> item) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => _details(item),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(fit: StackFit.expand, children: [
+              _art(item['poster_id']),
+              if (item['rating'] is num && (item['rating'] as num) > 0)
+                Positioned(top: 8, right: 8, child: DecoratedBox(
+                  decoration: BoxDecoration(color: Colors.black87,
+                    borderRadius: BorderRadius.circular(8)),
+                  child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    child: Text('★ ${(item['rating'] as num).toStringAsFixed(1)}',
+                      style: const TextStyle(color: Colors.white, fontSize: 12))),
+                )),
+            ]),
+          )),
+          const SizedBox(height: 8),
+          Text(item['title']?.toString() ?? '', maxLines: 2,
+            overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall),
+          const SizedBox(height: 3),
+          Text(_metadata(item), maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+
   void _details(Map<Object?, Object?> item) {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(item['title']?.toString() ?? 'Media'),
-        content: SizedBox(
-          width: 440,
+      builder: (context) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 720),
           child: SingleChildScrollView(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(_metadata(item)),
-              const SizedBox(height: 16),
-              Text(item['overview']?.toString() ?? ''),
-              const SizedBox(height: 16),
-              const Text('Library availability and requests are not connected yet.'),
+              AspectRatio(aspectRatio: 16 / 9, child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _art(item['backdrop_id'], backdrop: true),
+                  const DecoratedBox(decoration: BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Colors.black87]))),
+                  Positioned(top: 12, right: 12, child: IconButton.filled(
+                    tooltip: 'Close', onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close))),
+                  Positioned(left: 24, right: 24, bottom: 24,
+                    child: Text(item['title']?.toString() ?? '',
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                        color: Colors.white, fontWeight: FontWeight.bold))),
+                ],
+              )),
+              Padding(padding: const EdgeInsets.all(24), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_metadata(item), style: Theme.of(context).textTheme.titleSmall),
+                  const SizedBox(height: 16),
+                  Text(item['overview']?.toString() ?? '',
+                    style: Theme.of(context).textTheme.bodyLarge),
+                  const SizedBox(height: 16),
+                  const Text('Library availability is not connected yet.'),
+                ],
+              )),
             ],
           )),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context),
-            child: const Text('Close')),
-        ],
       ),
     );
   }
@@ -218,14 +326,22 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         const SizedBox(height: 8),
         if (!_busy && _error == null && _items.isEmpty)
           const Text('No titles found.'),
-        for (final item in _items)
-          Card(child: ListTile(
-            leading: Icon(widget.kind == 'movie' ? Icons.movie_outlined : Icons.tv),
-            title: Text(item['title']?.toString() ?? ''),
-            subtitle: Text(_metadata(item)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _details(item),
-          )),
+        LayoutBuilder(builder: (context, constraints) {
+          final columns = (constraints.maxWidth / 172).floor().clamp(2, 8).toInt();
+          final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
+          return GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _items.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: columns,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 20,
+              mainAxisExtent: tileWidth * 1.5 + 72,
+            ),
+            itemBuilder: (context, index) => _poster(_items[index]),
+          );
+        }),
         if (_page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
             child: const Text('Load more')),
