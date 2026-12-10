@@ -84,7 +84,7 @@ pub unsafe extern "C" fn lartheca_redeem(
     body: *const c_char,
 ) -> *mut c_char {
     response(|| {
-        let h = unsafe { handle.as_ref() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
+        let h = unsafe { handle.as_mut() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
         h.runtime.block_on(
             h.client
                 .redeem(unsafe { string(path) }?, unsafe { string(body) }?),
