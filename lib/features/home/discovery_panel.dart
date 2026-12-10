@@ -243,49 +243,59 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final count = _items.length.clamp(1, 5).toInt();
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final inset = wide ? MediaDesign.space7 : MediaDesign.space5;
+      final minHeight = MediaDesign.homeHero(
+        constraints.maxWidth, MediaQuery.sizeOf(context).height);
       return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          height: MediaDesign.homeHero(constraints.maxWidth, MediaQuery.sizeOf(context).height),
-          child: Stack(fit: StackFit.expand, children: [
-            _art(item['backdrop_id'], backdrop: true),
-            const DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [Colors.black, Color(0xB3000000), Color(0x00000000)],
-                stops: [0, .35, 1]),
-            )),
-            const DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                colors: [Color(0xCC000000), Colors.transparent],
-                stops: [0, .65]),
-            )),
-            Positioned(left: 30, right: 30, bottom: 30,
-              child: Align(alignment: Alignment.centerLeft, child: SizedBox(
-                width: wide ? constraints.maxWidth * .46 : constraints.maxWidth - 60,
-                child: Column(mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(_label('FEATURED', 'À LA UNE'), style: const TextStyle(color: Colors.white70,
+        borderRadius: BorderRadius.circular(MediaDesign.radius),
+        child: Stack(children: [
+          Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
+          const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Colors.black, Color(0xB3000000), Color(0x00000000)],
+              stops: [0, .35, 1]),
+          ))),
+          const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [Color(0xCC000000), Colors.transparent],
+              stops: [0, .65]),
+          ))),
+          Container(
+            width: double.infinity,
+            constraints: BoxConstraints(minHeight: minHeight),
+            alignment: Alignment.bottomLeft,
+            padding: EdgeInsets.fromLTRB(inset, count > 1 ? 60 : inset,
+              inset, count > 1 ? 38 : inset),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide
+                ? constraints.maxWidth * .50 : double.infinity),
+              child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_label('FEATURED', 'À LA UNE'),
+                    style: const TextStyle(color: Colors.white70,
                       letterSpacing: 2, fontSize: 11, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 10),
-                    Text(item['title']?.toString() ?? '', maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.headlineSmall
-                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 8),
-                    Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 12),
-                    Text(item['overview']?.toString() ?? '', maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, height: 1.4)),
-                    const SizedBox(height: 8),
-                    FilledButton.icon(onPressed: () => _details(item),
-                      icon: const Icon(Icons.info_outline),
-                      label: Text(_label('View details', 'Plus d’informations'))),
-                  ]),
-              ))),
-            if (count > 1) Positioned(right: 12, top: 12, child: Row(children: [
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(item['title']?.toString() ?? '', maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.headlineSmall
+                      ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(item['overview']?.toString() ?? '', maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, height: 1.4)),
+                  const SizedBox(height: MediaDesign.space3),
+                  FilledButton.icon(onPressed: () => _details(item),
+                    icon: const Icon(Icons.info_outline),
+                    label: Text(_label('View details', 'Plus d’informations'))),
+                ]),
+            ),
+          ),
+          if (count > 1) Positioned(right: MediaDesign.space3, top: MediaDesign.space3,
+            child: Row(children: [
               IconButton(tooltip: _label('Previous featured title', 'Contenu précédent'),
                 color: Colors.white, onPressed: () => setState(() {
                   _featuredIndex = (_featuredIndex + count - 1) % count;
@@ -295,19 +305,28 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                   _featuredIndex = (_featuredIndex + 1) % count;
                 }), icon: const Icon(Icons.chevron_right)),
             ])),
-            Positioned(bottom: 14, left: 0, right: 0,
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                for (var index = 0; index < count; index++)
-                  Padding(padding: const EdgeInsets.all(4), child: InkWell(
-                    onTap: () => setState(() => _featuredIndex = index),
-                    child: Container(width: index == _featuredIndex ? 18 : 6,
-                      height: 6, decoration: BoxDecoration(
-                        color: index == _featuredIndex ? Colors.white : Colors.white38,
-                        borderRadius: BorderRadius.circular(4))),
-                  )),
-              ])),
-          ]),
-        ),
+          if (count > 1) Positioned(bottom: MediaDesign.space2, left: 0, right: 0,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var index = 0; index < count; index++)
+                Semantics(
+                  selected: index == _featuredIndex,
+                  child: Tooltip(
+                    message: '${_label('Featured title', 'Contenu à la une')} ${index + 1}',
+                    child: InkWell(
+                      onTap: () => setState(() => _featuredIndex = index),
+                      child: SizedBox(width: 32, height: 28,
+                        child: Center(child: AnimatedContainer(
+                          duration: MediaDesign.motion(context),
+                          width: index == _featuredIndex ? 18 : 6,
+                          height: 6, decoration: BoxDecoration(
+                            color: index == _featuredIndex ? Colors.white : Colors.white38,
+                            borderRadius: BorderRadius.circular(4)),
+                        ))),
+                    ),
+                  ),
+                ),
+            ])),
+        ]),
       );
     });
   }
@@ -663,7 +682,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         ],
         if (_shelfMode && _items.isNotEmpty) ...[
           _featured(_items[_featuredIndex.clamp(0, _items.length - 1).toInt()]),
-          const SizedBox(height: 24),
+          const SizedBox(height: MediaDesign.space5),
         ],
         Row(children: [
           Expanded(child: Text(_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche'),
