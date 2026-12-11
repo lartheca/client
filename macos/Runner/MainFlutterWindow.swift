@@ -304,6 +304,9 @@ class MainFlutterWindow: NSWindow {
   private let transport = NativeTransport()
   private var originalIcon: NSImage?
   private var brandingName = "Lartheca"
+  private var playbackWindowFrame: NSRect?
+  private var playbackWindowLevel: NSWindow.Level?
+  private var playbackWindowMinimum: NSSize?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -320,6 +323,13 @@ class MainFlutterWindow: NSWindow {
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "setFloatingPlayback" {
+        guard let self, let args = call.arguments as? [String: Any],
+              let enabled = args["enabled"] as? Bool else {
+          result(false)
+          return
+        }
+        result(self.setFloatingPlayback(enabled))
       } else if call.method == "pickMediaFile" {
         guard let self else { result(nil); return }
         self.pickMediaFile(result: result)
@@ -339,6 +349,36 @@ class MainFlutterWindow: NSWindow {
 
     originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  // A compact, always-on-top main window uses the existing Flutter texture.
+  // It does not duplicate the player, grant, or video stream.
+  private func setFloatingPlayback(_ enabled: Bool) -> Bool {
+    if enabled {
+      if playbackWindowFrame != nil { return true }
+      guard !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return false }
+      playbackWindowFrame = frame
+      playbackWindowLevel = level
+      playbackWindowMinimum = minSize
+      let visible = screen.visibleFrame
+      let width = min(CGFloat(480), visible.width)
+      let height = min(CGFloat(340), visible.height)
+      minSize = NSSize(width: min(360, width), height: min(260, height))
+      level = .floating
+      setFrame(NSRect(x: visible.maxX - width - 12, y: visible.minY + 12,
+                      width: width, height: height), display: true, animate: true)
+      return true
+    }
+    guard let savedFrame = playbackWindowFrame else { return true }
+    let savedLevel = playbackWindowLevel ?? .normal
+    let savedMinimum = playbackWindowMinimum ?? minSize
+    playbackWindowFrame = nil
+    playbackWindowLevel = nil
+    playbackWindowMinimum = nil
+    level = savedLevel
+    minSize = savedMinimum
+    setFrame(savedFrame, display: true, animate: true)
+    return true
   }
 
   private func applyBranding(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
