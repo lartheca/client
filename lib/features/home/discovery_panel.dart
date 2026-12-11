@@ -50,6 +50,7 @@ class DiscoveryPanel extends StatefulWidget {
     this.homeShelf = false,
     this.onViewAll,
     this.detailItem,
+    this.afterHero,
   });
 
   final NativeTransport transport;
@@ -66,6 +67,7 @@ class DiscoveryPanel extends StatefulWidget {
   final bool homeShelf;
   final VoidCallback? onViewAll;
   final Map<Object?, Object?>? detailItem;
+  final Widget? afterHero;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -649,7 +651,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             state: canPlay && resume is int ? MediaActionState.available : MediaActionState.notImplemented,
             onPressed: canPlay && resume is int ? () => _playCinema(local!, startMs: resume) : null),
           if (local != null) OutlinedButton.icon(
-            onPressed: canPlay ? () => _cinemaSettings(local) : null,
+            onPressed: canPlay ? () => _cinemaSettings(local!) : null,
             icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
           for (final action in [
             (_label('Trailer', 'Bande-annonce'), Icons.movie_outlined),
@@ -835,6 +837,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           _featured(_items[_featuredIndex.clamp(0, _items.length - 1).toInt()]),
           const SizedBox(height: MediaDesign.space5),
         ],
+        if (widget.afterHero != null) widget.afterHero!,
         Row(children: [
           Expanded(child: Text(widget.sectionTitle ?? (_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche')),
             style: theme.textTheme.titleLarge)),
