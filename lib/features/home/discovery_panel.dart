@@ -17,11 +17,14 @@ Future<void> openCinemaDetails(BuildContext context, {
   required NativeTransport transport, required String session,
   required String unlock, required String language,
   required Map<Object?, Object?> item,
-}) => Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute<void>(
-  builder: (_) => DiscoveryPanel(transport: transport, session: session,
+}) {
+  final theme = Theme.of(context);
+  return Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute<void>(
+  builder: (_) => Theme(data: theme, child: DiscoveryPanel(transport: transport, session: session,
     unlock: unlock, kind: item['kind'] == 'series' ? 'series' : 'movie',
-    language: language, detailItem: item),
-));
+    language: language, detailItem: item)),
+  ));
+}
 
 Map<Object?, Object?> localCinemaItem(Map<String, Object?> item) {
   final metadata = associatedTMDB(item);
@@ -637,7 +640,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     }
   }
 
-  Widget _cinemaActions(Map<Object?, Object?> item) => FutureBuilder<Map<String, Object?>?>(
+  Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
     future: _cinemaLocal, builder: (context, snapshot) {
       final local = snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
       final canPlay = local != null && Platform.isMacOS && !_cinemaBusy;
@@ -653,8 +656,17 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (local != null) OutlinedButton.icon(
             onPressed: canPlay ? () => _cinemaSettings(local!) : null,
             icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
+          MediaAction(label: _label('Trailer', 'Bande-annonce'), icon: Icons.movie_outlined,
+            state: Platform.isMacOS && details['trailer_key'] is String &&
+              RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(details['trailer_key'] as String)
+              ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: () async {
+              try {
+                if (await widget.transport.openTrailer(details['trailer_key'] as String)) return;
+              } catch (_) {}
+              if (mounted) setState(() => _cinemaError = _label('Unable to open trailer.', 'Impossible d’ouvrir la bande-annonce.'));
+            }),
           for (final action in [
-            (_label('Trailer', 'Bande-annonce'), Icons.movie_outlined),
             (_label('My list', 'Ma liste'), Icons.add),
             (_label('Favorites', 'Favoris'), Icons.favorite_border),
             (_label('Download', 'Télécharger'), Icons.download_outlined),
@@ -724,7 +736,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                                 ?.copyWith(fontWeight: FontWeight.w800)),
                             const SizedBox(height: MediaDesign.space4),
                             Wrap(spacing: MediaDesign.space4, runSpacing: MediaDesign.space2, children: [
-                              Text(_metadata(item)),
+                              Text(_metadata({...item, if (data['rating'] is num) 'rating': data['rating']})),
                               if (runtime is int && runtime > 0) Text(_duration(runtime)),
                               if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
                             ]),
@@ -761,7 +773,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 SliverToBoxAdapter(child: Padding(
                   padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    _cinemaActions(item),
+                    _cinemaActions(item, data),
                     const SizedBox(height: MediaDesign.space6),
                     SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
                       children: [
