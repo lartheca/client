@@ -15,6 +15,7 @@ import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
+import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
 
@@ -1421,6 +1422,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             Text(_accountLabel('Powered by Lartheca · Development alpha',
               'Propulsé par Lartheca · Alpha de développement')),
           ]))),
+        const SizedBox(height: MediaDesign.space6),
+        ServerHealthCard(transport: widget.transport, language: _appearance.string('default_language', 'en')),
         const SizedBox(height: MediaDesign.space6),
         Text(_accountLabel('Metadata and contributions', 'Métadonnées et contributions'),
           style: theme.textTheme.titleLarge),
