@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/api/native_transport.dart';
 import 'playback_controls.dart';
+import 'mac_playback_system.dart';
 
 /// Accept only the private, per-playback endpoint issued by the native core.
 /// No server token or arbitrary URL can be supplied to the media player.
@@ -283,6 +284,7 @@ class PlaybackScreen extends StatefulWidget {
 class _PlaybackScreenState extends State<PlaybackScreen> {
   Player? _player;
   VideoController? _controller;
+  MacPlaybackSystem? _systemPlayback;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Timer? _startupTimer;
   Timer? _progressTimer;
@@ -461,6 +463,11 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           _startupTimer?.cancel();
           _startupErrorTimer?.cancel();
           setState(() { _started = true; _notice = null; });
+          if (Platform.isMacOS) {
+            final system = _systemPlayback = MacPlaybackSystem(player,
+              sourceOffsetMs: widget.sourceOffsetMs, sourceDurationMs: widget.sourceDurationMs);
+            unawaited(system.start());
+          }
           if (player.platform is NativePlayer) {
             unawaited(_samplePerformance(player));
             _performanceTimer ??= Timer.periodic(const Duration(seconds: 10), (_) {
@@ -592,6 +599,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _startupErrorTimer?.cancel();
     _progressTimer?.cancel();
     _performanceTimer?.cancel();
+    await _systemPlayback?.dispose();
     final player = _player;
     if (player != null && _opened) {
       try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
@@ -614,6 +622,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _performanceTimer?.cancel();
     for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
     _subscriptions.clear();
+    final system = _systemPlayback;
+    if (system != null) unawaited(system.dispose());
     if (_floating || _windowChanging) unawaited(_restoreWindow());
     _player = null;
     _controller = null;
@@ -716,45 +726,79 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     ],
   );
 
+  Widget _playerHeader() => LayoutBuilder(builder: (context, limits) {
+    final compact = _floating || limits.maxWidth < 600;
+    return IconTheme(
+      data: const IconThemeData(color: Colors.white),
+      child: Container(
+        decoration: const BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.topCenter, end: Alignment.bottomCenter,
+          colors: [Color(0xE6000000), Colors.transparent])),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 20),
+        child: Row(children: [
+          IconButton(icon: const Icon(Icons.arrow_back), color: Colors.white,
+            onPressed: _closing ? null : _close, tooltip: _t('Close', 'Fermer')),
+          Expanded(child: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600,
+                  fontSize: compact ? 14 : 18)),
+              Text([
+                _mode,
+                if (_videoSize.isNotEmpty) _videoSize,
+                if (widget.burnedSubtitles) _t('Burned subtitles', 'Sous-titres incrustés'),
+              ].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            ])),
+          if (_player != null && !_closing && !compact) _trackMenus(_player!),
+          if (Platform.isMacOS && !_closing)
+            IconButton(color: Colors.white,
+              icon: Icon(_floating ? Icons.open_in_full : Icons.picture_in_picture_alt),
+              tooltip: _floating ? _t('Restore window', 'Agrandir la fenêtre') : _t('Floating window', 'Fenêtre flottante'),
+              onPressed: _windowChanging ? null : _toggleFloating),
+          if (!_closing && _player != null && !_floating) _playbackTools(_player!),
+        ]),
+      ),
+    );
+  });
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (didPop, _) { if (!didPop) unawaited(_close()); },
     child: Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        leading: IconButton(icon: const Icon(Icons.arrow_back),
-          onPressed: _closing ? null : _close, tooltip: _t('Close', 'Fermer')),
-        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          if (_player != null && !_closing && !_floating) _trackMenus(_player!),
-          if (Platform.isMacOS && !_closing)
-            IconButton(icon: Icon(_floating ? Icons.open_in_full : Icons.picture_in_picture_alt),
-              tooltip: _floating ? _t('Restore window', 'Agrandir la fenêtre') : _t('Floating window', 'Fenêtre flottante'),
-              onPressed: _windowChanging ? null : _toggleFloating),
-          if (!_floating && _player != null && !_closing) _playbackTools(_player!),
-          if (widget.burnedSubtitles && !_floating)
-            Center(child: Text(_t('Burned subtitles', 'Sous-titres incrustés'))),
-          if (!_floating) Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(child: Text(_videoSize.isEmpty ? _mode : '$_mode · $_videoSize'))),
-        ],
-      ),
-      body: Column(children: [
-        Expanded(child: _closing || _controller == null
-          ? const Center(child: CircularProgressIndicator())
-          : Video(controller: _controller!, pauseUponEnteringBackgroundMode: false,
-              controls: (state) => PlaybackControls(player: _player!, language: widget.language,
-                floating: _floating, sourceOffsetMs: widget.sourceOffsetMs,
-                onFullscreen: state.toggleFullscreen))),
-        if (_notice != null)
-          Padding(padding: const EdgeInsets.all(12), child: Text(_notice!,
-            style: const TextStyle(color: Colors.white))),
-        if (_buffering && !_closing)
-          Padding(padding: const EdgeInsets.all(8), child: Text(_t('Buffering…', 'Mise en mémoire tampon…'),
-            style: const TextStyle(color: Colors.white))),
-        if (_closing || _buffering) const LinearProgressIndicator(),
+      body: Stack(fit: StackFit.expand, children: [
+        if (!_closing && _controller != null)
+          Video(controller: _controller!, pauseUponEnteringBackgroundMode: false,
+            controls: (state) => PlaybackControls(player: _player!, language: widget.language,
+              floating: _floating, sourceOffsetMs: widget.sourceOffsetMs,
+              header: _playerHeader(),
+              onFullscreen: Platform.isMacOS ? MacPlaybackSystem.toggleFullscreen : state.toggleFullscreen)),
+        if (_closing || _controller == null)
+          Align(alignment: Alignment.topCenter, child: _playerHeader()),
+        if (_closing || !_started || _buffering)
+          IgnorePointer(child: Center(child: DecoratedBox(
+            decoration: BoxDecoration(color: Colors.black.withOpacity(0.7),
+              borderRadius: BorderRadius.circular(14)),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 12),
+                Flexible(child: Text(_closing ? _t('Closing…', 'Fermeture…') :
+                  _started ? _t('Buffering…', 'Mise en mémoire tampon…') :
+                    _t('Starting playback…', 'Démarrage de la lecture…'),
+                  style: const TextStyle(color: Colors.white))),
+              ])),
+          ))),
+        if (_notice != null && !_closing)
+          Positioned(left: 12, right: 12, top: 72,
+            child: IgnorePointer(child: Center(child: DecoratedBox(
+              decoration: BoxDecoration(color: Colors.black.withOpacity(0.85),
+                borderRadius: BorderRadius.circular(10)),
+              child: Padding(padding: const EdgeInsets.all(12),
+                child: Text(_notice!, style: const TextStyle(color: Colors.white))),
+            )))),
       ]),
     ),
   );
