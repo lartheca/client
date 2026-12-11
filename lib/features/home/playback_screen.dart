@@ -81,7 +81,8 @@ Future<Map<String, Object?>> presentMediaPlayback({
       if (!context.mounted) return {'status': 200};
       if (mode is! String || !const {'direct_play', 'direct_stream', 'hls'}.contains(mode) ||
           url == null || (mode == 'direct_play') != (url.pathSegments.last == 'file') ||
-          (requested['subtitle_stream_index'] != null && subtitle == null) ||
+          (requested['subtitle_stream_index'] != null && requested['subtitle_mode'] != 'burn' && subtitle == null) ||
+          (requested['subtitle_mode'] == 'burn' && (mode != 'hls' || subtitle != null)) ||
           (subtitle != null && (subtitle.port != url.port ||
             subtitle.pathSegments.first != url.pathSegments.first))) {
         return {'error': 'Invalid native playback grant'};
@@ -98,7 +99,8 @@ Future<Map<String, Object?>> presentMediaPlayback({
       final outcome = await Navigator.of(context, rootNavigator: true).push<PlaybackOutcome>(
         MaterialPageRoute(builder: (_) => PlaybackScreen(
           url: url, subtitle: subtitle, mode: mode,
-          adaptive: requested['adaptive'] == true, title: title, language: language,
+          adaptive: requested['adaptive'] == true, burnedSubtitles: requested['subtitle_mode'] == 'burn',
+          title: title, language: language,
           transport: transport, itemId: itemId, session: session, unlock: unlock,
           sourceOffsetMs: offset, clientStartMs: offset > 0 ? 0 : startMs,
           sourceDurationMs: sourceDurationMs,
@@ -139,7 +141,7 @@ Future<Map<String, Object?>> presentMediaPlayback({
 class PlaybackScreen extends StatefulWidget {
   const PlaybackScreen({
     super.key, required this.url, required this.subtitle, required this.mode,
-    required this.adaptive, required this.title, required this.language,
+    required this.adaptive, required this.burnedSubtitles, required this.title, required this.language,
     required this.transport, required this.itemId, required this.session,
     required this.unlock, required this.sourceOffsetMs, required this.clientStartMs,
     required this.sourceDurationMs,
@@ -148,6 +150,7 @@ class PlaybackScreen extends StatefulWidget {
   final Uri? subtitle;
   final String mode;
   final bool adaptive;
+  final bool burnedSubtitles;
   final String title;
   final String language;
   final NativeTransport transport;
@@ -388,7 +391,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
               PopupMenuItem(value: track, child: Text(_trackTitle(track.title, track.language, track.id))),
           ],
         ),
-        PopupMenuButton<SubtitleTrack>(
+        if (!widget.burnedSubtitles) PopupMenuButton<SubtitleTrack>(
           tooltip: _t('Subtitles', 'Sous-titres'), icon: const Icon(Icons.subtitles_outlined),
           onSelected: (track) { unawaited(player.setSubtitleTrack(track)); },
           itemBuilder: (_) => [
@@ -418,6 +421,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           if (_player != null && !_closing) _trackMenus(_player!),
+          if (widget.burnedSubtitles)
+            Center(child: Text(_t('Burned subtitles', 'Sous-titres incrustés'))),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Center(child: Text(_mode))),
         ],
