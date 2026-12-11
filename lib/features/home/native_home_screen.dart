@@ -248,7 +248,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         session: widget.session, unlock: widget.unlock);
       final body = result['body'];
       if (result['status'] == 200 && body is List) {
-        types = body.whereType<Map>().where((row) => row['is_restricted'] != true)
+        types = body.whereType<Map<Object?, Object?>>().where((row) => row['is_restricted'] != true)
           .map((row) => row['media_type']).whereType<String>().toSet();
       }
     } catch (_) {
