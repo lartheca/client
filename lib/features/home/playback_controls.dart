@@ -8,12 +8,14 @@ import 'package:media_kit/media_kit.dart';
 /// No player, connection or media grant is created by this widget.
 class PlaybackControls extends StatefulWidget {
   const PlaybackControls({super.key, required this.player, required this.language,
-    required this.onFullscreen, required this.floating, required this.sourceOffsetMs});
+    required this.onFullscreen, required this.floating, required this.sourceOffsetMs,
+    this.header});
   final Player player;
   final String language;
   final Future<void> Function() onFullscreen;
   final bool floating;
   final int sourceOffsetMs;
+  final Widget? header;
 
   @override
   State<PlaybackControls> createState() => _PlaybackControlsState();
@@ -148,7 +150,8 @@ class _PlaybackControlsState extends State<PlaybackControls> {
 
   Widget _button(IconData icon, String label, VoidCallback? action) =>
     IconButton(icon: Icon(icon), tooltip: label, color: Colors.white,
-      visualDensity: VisualDensity.compact, onPressed: action);
+      visualDensity: VisualDensity.compact, constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+      padding: const EdgeInsets.all(6), onPressed: action);
 
   @override
   Widget build(BuildContext context) {
@@ -168,6 +171,11 @@ class _PlaybackControlsState extends State<PlaybackControls> {
             onTap: () { _focus.requestFocus(); _show(); unawaited(_toggle()); },
             onDoubleTap: widget.floating ? null : () => unawaited(_act(widget.onFullscreen)),
           ),
+          if (show && widget.header != null) Align(alignment: Alignment.topCenter,
+            child: MouseRegion(
+              onEnter: (_) { _hoveringControls = true; _show(); },
+              onExit: (_) { _hoveringControls = false; _show(); },
+              child: widget.header!)),
           if (show) Align(alignment: Alignment.bottomCenter,
             child: MouseRegion(
               onEnter: (_) { _hoveringControls = true; _show(); },
@@ -193,6 +201,10 @@ class _PlaybackControlsState extends State<PlaybackControls> {
                           setState(() => _scrubbing = false);
                           unawaited(_act(() => _player.seek(Duration(milliseconds: v.round()))));
                         })),
+                    if (compact) Align(alignment: Alignment.centerLeft,
+                      child: Text(playbackClock(offset + Duration(milliseconds: current.round()))+
+                        ' / '+playbackClock(offset + state.duration),
+                        style: const TextStyle(color: Colors.white, fontSize: 11))),
                     Row(children: [
                       _button(Icons.replay_10, _t('Back 10 seconds', 'Reculer de 10 secondes'), () => unawaited(_skip(-10))),
                       _button(state.playing ? Icons.pause : Icons.play_arrow,
@@ -203,7 +215,8 @@ class _PlaybackControlsState extends State<PlaybackControls> {
                       if (!compact) SizedBox(width: 80, child: Slider(
                         value: state.volume.clamp(0.0, 100.0).toDouble(), max: 100,
                         onChanged: (v) { unawaited(_volume(v)); })),
-                      Expanded(child: Text(playbackClock(offset + Duration(milliseconds: current.round()))+
+                      if (compact) const Spacer(),
+                      if (!compact) Expanded(child: Text(playbackClock(offset + Duration(milliseconds: current.round()))+
                         ' / '+playbackClock(offset + state.duration),
                         maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: Colors.white, fontSize: compact ? 11 : 13))),
