@@ -146,10 +146,12 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
 
   Widget _shelf(String title, List<Map<String, Object?>> rows, {required bool resume}) {
     final theme = Theme.of(context);
+    final scale = MediaQuery.textScalerOf(context);
+    final shelfHeight = MediaDesign.posterWidth * 1.5 + scale.scale(76) + 12;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(title, style: theme.textTheme.titleLarge),
       const SizedBox(height: 8),
-      SizedBox(height: 270, child: ListView.separated(
+      SizedBox(height: shelfHeight, child: ListView.separated(
         scrollDirection: Axis.horizontal, itemCount: rows.length,
         separatorBuilder: (context, index) => const SizedBox(width: 12),
         itemBuilder: (context, index) {
@@ -162,8 +164,8 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
                 unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
                 width: MediaDesign.posterWidth, height: MediaDesign.posterWidth * 1.5),
               const SizedBox(height: 8),
-              Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall),
+              Flexible(child: Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall)),
               const SizedBox(height: 3),
               Text(resume
                 ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
