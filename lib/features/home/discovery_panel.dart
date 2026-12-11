@@ -97,6 +97,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   String? _cinemaError;
   String? _acquisitionMessage;
   bool _acquisitionBusy = false;
+  bool _acquisitionSubmitted = false;
   bool get _shelfMode => !_browseAll && (
     ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
@@ -643,7 +644,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   }
 
   Future<void> _requestAcquisition(Map<Object?, Object?> item) async {
-    if (_acquisitionBusy || _acquisitionMessage != null) return;
+    if (_acquisitionBusy || _acquisitionSubmitted) return;
     final id = item['tmdb_id'];
     final kind = item['kind'] ?? widget.kind;
     if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
@@ -679,6 +680,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         };
         setState(() {
           _acquisitionMessage = message;
+          _acquisitionSubmitted = message != null;
           if (message == null) _cinemaError = _label('Unconfirmed request result.', 'Résultat de la demande non confirmé.');
           if (data['status'] == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
         });
@@ -689,6 +691,46 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       }
     } catch (_) {
       if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
+    } finally {
+      if (mounted) setState(() => _acquisitionBusy = false);
+    }
+  }
+
+  Future<void> _refreshAcquisition(Map<Object?, Object?> item) async {
+    if (_acquisitionBusy) return;
+    final id = item['tmdb_id'];
+    final kind = item['kind'] ?? widget.kind;
+    if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
+    setState(() { _acquisitionBusy = true; _cinemaError = null; });
+    try {
+      final result = await widget.transport.request('GET',
+        '/api/v1/acquisition/'+kind.toString()+'/'+id.toString(),
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      if (result['status'] != 200 || data is! Map) {
+        setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
+        return;
+      }
+      final status = data['status'];
+      final message = switch (status) {
+        'not_managed' => _label('No request registered in the service.', 'Aucune demande enregistrée dans le service.'),
+        'already_managed' => _label('Managed by the acquisition service. File availability is not confirmed.', 'Titre géré par le service d’acquisition. Fichier non confirmé.'),
+        'file_present' => _label('The service reports media files. Index the library to make them accessible.', 'Le service signale des fichiers. Analysez la bibliothèque pour y accéder.'),
+        'already_available' => _label('Available in your library.', 'Disponible dans votre bibliothèque.'),
+        _ => _label('Unknown acquisition status.', 'État d’acquisition inconnu.'),
+      };
+      setState(() {
+        _acquisitionMessage = message;
+        if (const ['already_managed', 'file_present', 'already_available'].contains(status)) {
+          _acquisitionSubmitted = true;
+        } else if (status == 'not_managed') {
+          _acquisitionSubmitted = false;
+        }
+        if (status == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
+      });
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
     } finally {
       if (mounted) setState(() => _acquisitionBusy = false);
     }
@@ -722,9 +764,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             }),
           MediaAction(label: _label('Request title', 'Demander le contenu'), icon: Icons.playlist_add,
             state: snapshot.connectionState == ConnectionState.done && local == null &&
-              details['can_request'] == true && !_acquisitionBusy && _acquisitionMessage == null
+              details['can_request'] == true && !_acquisitionBusy && !_acquisitionSubmitted
                 ? MediaActionState.available : MediaActionState.notImplemented,
             onPressed: () => _requestAcquisition(item)),
+          if (local == null && details['can_request'] == true) OutlinedButton.icon(
+            onPressed: _acquisitionBusy ? null : () => _refreshAcquisition(item),
+            icon: const Icon(Icons.refresh), label: Text(_label('Request status', 'Suivi de la demande'))),
           for (final action in [
             (_label('My list', 'Ma liste'), Icons.add),
             (_label('Favorites', 'Favoris'), Icons.favorite_border),
