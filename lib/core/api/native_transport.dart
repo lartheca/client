@@ -13,6 +13,11 @@ class NativeTransport {
     await _channel.invokeMethod<void>('applyBranding', {'name': name, 'logo': logo});
   }
 
+  Future<bool> openTrailer(String key) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(key)) return false;
+    return await _channel.invokeMethod<bool>('openTrailer', {'key': key}) ?? false;
+  }
+
   Future<Uint8List?> pickAppearanceImage() =>
       _channel.invokeMethod<Uint8List>('pickAppearanceImage');
 
