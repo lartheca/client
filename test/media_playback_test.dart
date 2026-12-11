@@ -9,6 +9,21 @@ class _PlayerTransport extends NativeTransport {
   int calls = 0;
   Object? options;
   int status = 200;
+  int seek = 0;
+
+  @override
+  Future<Map<String, Object?>> request(String method, String path, {String body = '', String session = '', String unlock = ''}) async {
+    expect(method, 'GET');
+    expect(session, 'session-test');
+    expect(unlock, 'unlock-test');
+    if (path.endsWith('/progress')) return {'status': 200, 'body': {'position': 120000, 'completed': false}};
+    if (path.endsWith('/probe')) return {'status': 200, 'body': {'duration_ms': 3600000, 'streams': [
+      {'index': 3, 'kind': 'STREAM_KIND_AUDIO', 'codec': 'aac', 'language': 'fra'},
+      {'index': 5, 'kind': 'STREAM_KIND_SUBTITLE', 'codec': 'subrip', 'language': 'fra'},
+      {'index': 6, 'kind': 'STREAM_KIND_SUBTITLE', 'codec': 'hdmv_pgs_subtitle'},
+    ]}};
+    return {'status': 404};
+  }
 
   @override
   Future<Map<String, Object?>> playMedia({
@@ -18,12 +33,15 @@ class _PlayerTransport extends NativeTransport {
     required String unlock,
     required String title,
     required String language,
+    int clientStartPositionMs = 0,
+    int? sourceDurationMs,
   }) async {
     calls++;
     expect(itemId, 'item-1');
     expect(session, 'session-test');
     expect(unlock, 'unlock-test');
     this.options = jsonDecode(options);
+    seek = clientStartPositionMs;
     return {'status': status};
   }
 }
@@ -47,7 +65,17 @@ void main() {
     expect(caps['hdr'], false);
     expect(caps['video_codecs'], ['h264']);
     expect(caps['hls'], true);
+    expect(playbackOptions('hevc1080', audioIndex: 3, startMs: 120000, bitrate: 6000000),
+      {'mode': 'hls', 'max_height': 1080, 'video_codec': 'hevc', 'audio_stream_index': 3,
+       'start_position_ms': 120000, 'max_bitrate_bps': 6000000});
+    expect(playbackOptions('direct_stream', subtitleIndex: 5), {'mode': 'direct_stream', 'subtitle_stream_index': 5});
+    expect(playbackOptions('direct_play', startMs: 120000), {'mode': 'direct_play'});
+    expect(() => playbackOptions('auto', subtitleIndex: 5, startMs: 120000), throwsArgumentError);
+    expect(() => playbackOptions('direct_play', audioIndex: 3), throwsArgumentError);
+    expect(() => playbackOptions('direct_stream', startMs: 1000), throwsArgumentError);
     expect(() => playbackOptions('unknown'), throwsArgumentError);
+    expect(parsePlaybackPosition('01:02:03'), 3723000);
+    expect(parsePlaybackPosition('00:60:00'), isNull);
   });
 
   testWidgets('denied media has disabled watch action and no native call', (tester) async {
@@ -62,6 +90,7 @@ void main() {
   testWidgets('watch uses authorized native automatic playback and handles denial', (tester) async {
     final transport = _PlayerTransport()..status = 403;
     await tester.pumpWidget(_app(transport));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Regarder'));
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
