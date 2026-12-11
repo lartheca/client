@@ -52,6 +52,10 @@ class NativeTransport {
   /// Abort the private listener and revoke the remote playback grant.
   Future<void> stopPlayback() => _channel.invokeMethod<void>('playbackStop');
 
+  /// Compact the existing macOS player window; no second stream is created.
+  Future<bool> setFloatingPlayback(bool enabled) async =>
+      await _channel.invokeMethod<bool>('setFloatingPlayback', {'enabled': enabled}) ?? false;
+
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
 
