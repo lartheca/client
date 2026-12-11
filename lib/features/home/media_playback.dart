@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
+import '../../core/integrations/discord_profile_presence.dart';
 import '../../core/design/media_design.dart';
 import 'playback_screen.dart';
 
@@ -92,6 +93,7 @@ class MediaPlayback extends StatefulWidget {
     required this.allowed,
     this.nativeSupported,
     this.discordAllowed = false,
+    this.discordPresence,
     this.onBusyChanged,
   });
   final NativeTransport transport;
@@ -103,6 +105,7 @@ class MediaPlayback extends StatefulWidget {
   final bool allowed;
   final bool? nativeSupported;
   final bool discordAllowed;
+  final DiscordProfilePresence? discordPresence;
   final ValueChanged<bool>? onBusyChanged;
   @override
   State<MediaPlayback> createState() => _MediaPlaybackState();
@@ -267,6 +270,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         title: widget.title, language: widget.language,
         startMs: start, sourceDurationMs: _duration,
         discordAllowed: widget.discordAllowed,
+        discordPresence: widget.discordPresence,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
