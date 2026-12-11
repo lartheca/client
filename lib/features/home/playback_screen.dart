@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/api/native_transport.dart';
+import '../../core/integrations/discord_presence.dart';
 import 'playback_controls.dart';
 
 /// Accept only the private, per-playback endpoint issued by the native core.
@@ -139,6 +140,7 @@ Future<Map<String, Object?>> presentMediaPlayback({
   required String language,
   required int startMs,
   int? sourceDurationMs,
+  bool discordAllowed = false,
 }) async {
   final automatic = options['mode'] == 'auto';
   var requested = Map<String, Object?>.of(options);
@@ -207,6 +209,7 @@ Future<Map<String, Object?>> presentMediaPlayback({
           transport: transport, itemId: itemId, session: session, unlock: unlock,
           sourceOffsetMs: offset, clientStartMs: offset > 0 ? 0 : startMs,
           sourceDurationMs: sourceDurationMs,
+          discordAllowed: discordAllowed,
         ));
       PlaybackOutcome? outcome;
       try {
@@ -259,6 +262,7 @@ class PlaybackScreen extends StatefulWidget {
     required this.transport, required this.itemId, required this.session,
     required this.unlock, required this.sourceOffsetMs, required this.clientStartMs,
     required this.sourceDurationMs,
+    this.discordAllowed = false,
   });
   final PlaybackResources resources;
   final Uri url;
@@ -275,6 +279,7 @@ class PlaybackScreen extends StatefulWidget {
   final int sourceOffsetMs;
   final int clientStartMs;
   final int? sourceDurationMs;
+  final bool discordAllowed;
 
   @override
   State<PlaybackScreen> createState() => _PlaybackScreenState();
@@ -288,6 +293,11 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Timer? _progressTimer;
   Timer? _performanceTimer;
   bool _samplingPerformance = false;
+  DiscordPresence? _discord;
+  Timer? _discordTimer;
+  bool _discordBusy = false;
+  bool _discordShareTitle = false;
+  bool _discordShareProgress = false;
   Timer? _startupErrorTimer;
   int _nativeLogCount = 0;
   bool _buffering = false;
@@ -557,6 +567,104 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     }
   }
 
+  Future<void> _discordSettings(Player player) async {
+    if (!widget.discordAllowed || _closing || _discordBusy) return;
+    if (_discord != null) {
+      await _stopDiscord();
+      if (mounted && !_closing) setState(() {});
+      return;
+    }
+    bool title = false;
+    bool progress = false;
+    final consent = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, update) => AlertDialog(
+        title: const Text('Discord Rich Presence'),
+        content: SizedBox(width: 380, child: Column(
+          mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_t('Share your activity with Discord for this playback only. Your activity may be visible to others.',
+              'Partagez votre activité avec Discord pour cette lecture uniquement. Elle peut être visible par d’autres personnes.')),
+            const SizedBox(height: 12),
+            SwitchListTile(contentPadding: EdgeInsets.zero, value: title,
+              title: Text(_t('Show media title', 'Afficher le titre du média')),
+              onChanged: (v) => update(() => title = v)),
+            SwitchListTile(contentPadding: EdgeInsets.zero, value: progress,
+              title: Text(_t('Show playback progress', 'Afficher la progression')),
+              onChanged: (v) => update(() => progress = v)),
+            Text(_t('No server address or playback credentials are shared.',
+              'Aucune adresse serveur ni identifiant de lecture ne sont transmis.')),
+          ],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false),
+            child: Text(_t('Cancel', 'Annuler'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true),
+            child: Text(_t('Enable for this playback', 'Activer pour cette lecture'))),
+        ],
+      )),
+    );
+    if (consent != true || !mounted || _closing || _discordBusy) return;
+    setState(() => _discordBusy = true);
+    final rpc = DiscordPresence();
+    _discord = rpc;
+    _discordShareTitle = title;
+    _discordShareProgress = progress;
+    try {
+      final ready = await rpc.connect();
+      if (!mounted || _closing || _discord != rpc) return;
+      if (!ready || !await _publishDiscord(player, rpc)) {
+        await _stopDiscord();
+        if (mounted && !_closing) setState(() => _notice = _t(
+          'Discord unavailable. Check that the desktop app is running and local access is allowed.',
+          'Discord indisponible. Vérifiez que l’application de bureau est ouverte et que l’accès local est autorisé.'));
+        return;
+      }
+      if (!mounted || _closing || _discord != rpc) return;
+      _discordTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
+        if (_closing || !mounted || _discord != rpc || _discordBusy) return;
+        _discordBusy = true;
+        try {
+          if (!await _publishDiscord(player, rpc) && _discord == rpc) {
+            await _stopDiscord();
+            if (mounted && !_closing) setState(() => _notice =
+              _t('Discord activity disconnected.', 'Activité Discord déconnectée.'));
+          }
+        } finally {
+          _discordBusy = false;
+          if (mounted && !_closing) setState(() {});
+        }
+      });
+      setState(() => _notice = _t('Discord activity enabled.', 'Activité Discord activée.'));
+    } finally {
+      _discordBusy = false;
+      if (mounted && !_closing) setState(() {});
+    }
+  }
+
+  Future<bool> _publishDiscord(Player player, DiscordPresence rpc) {
+    if (_closing || _discord != rpc || !widget.discordAllowed) return Future.value(false);
+    final state = player.state;
+    return rpc.publish(discordActivity(
+      playing: state.playing && !state.buffering && !state.completed,
+      shareTitle: _discordShareTitle, title: widget.title,
+      shareProgress: _discordShareProgress,
+      positionMs: widget.sourceOffsetMs + state.position.inMilliseconds,
+      durationMs: widget.sourceDurationMs ?? (widget.sourceOffsetMs + state.duration.inMilliseconds),
+      rate: state.rate, french: widget.language == 'fr', now: DateTime.now(),
+    ));
+  }
+
+  Future<void> _stopDiscord() async {
+    _discordTimer?.cancel();
+    _discordTimer = null;
+    final rpc = _discord;
+    _discord = null;
+    _discordShareTitle = false;
+    _discordShareProgress = false;
+    if (rpc != null) await rpc.dispose();
+  }
+
   Future<void> _toggleFloating() async {
     if (_closing || _windowChanging || !Platform.isMacOS) return;
     _windowChanging = true;
@@ -597,6 +705,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
     }
     if (_started && _opened && _observedProgress) await _save(force: true);
+    await _stopDiscord();
     await _restoreWindow();
     // The route owner waits for route.completed before disposing native
     // resources, so Video never sees a disposed controller during animation.
@@ -614,6 +723,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _performanceTimer?.cancel();
     for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
     _subscriptions.clear();
+    unawaited(_stopDiscord());
     if (_floating || _windowChanging) unawaited(_restoreWindow());
     _player = null;
     _controller = null;
@@ -660,7 +770,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     icon: const Icon(Icons.more_vert),
     tooltip: _t('Playback options', 'Options de lecture'),
     onSelected: (value) {
-      if (value == 'audio') {
+      if (value == 'discord') {
+        unawaited(_discordSettings(player));
+      } else if (value == 'audio') {
         showDialog<void>(context: context, builder: (context) => SimpleDialog(
           title: Text(_t('Audio output', 'Sortie audio')),
           children: [
@@ -705,6 +817,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       }
     },
     itemBuilder: (_) => [
+      if (widget.discordAllowed && (Platform.isMacOS || Platform.isLinux))
+        PopupMenuItem(value: 'discord', enabled: !_discordBusy,
+          child: Text(_discord == null ? _t('Enable Discord activity', 'Activer l’activité Discord') :
+            _t('Disable Discord activity', 'Désactiver l’activité Discord'))),
       PopupMenuItem(value: 'audio', child: Text(_t('Audio output', 'Sortie audio'))),
       PopupMenuItem(value: 'info', child: Text(_t('Playback information', 'Informations de lecture'))),
       if (player.platform is NativePlayer) ...[
