@@ -181,13 +181,7 @@ class MediaSettingsLayout extends StatelessWidget {
             Text(sections[selected].$1, style: theme.textTheme.headlineSmall),
             const SizedBox(height: MediaDesign.space6),
           ],
-          Align(
-            alignment: Alignment.topLeft,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1120),
-              child: SizedBox(width: double.infinity, child: content),
-            ),
-          ),
+          SizedBox(width: double.infinity, child: content),
         ],
       );
       if (!wide) return panel;
