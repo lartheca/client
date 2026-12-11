@@ -18,6 +18,7 @@ class _PlayerTransport extends NativeTransport {
     expect(unlock, 'unlock-test');
     if (path.endsWith('/progress')) return {'status': 200, 'body': {'position': 120000, 'completed': false}};
     if (path.endsWith('/probe')) return {'status': 200, 'body': {'duration_ms': 3600000, 'streams': [
+      {'index': 0, 'kind': 'STREAM_KIND_VIDEO', 'codec': 'h264', 'height': 1080},
       {'index': 3, 'kind': 'STREAM_KIND_AUDIO', 'codec': 'aac', 'language': 'fra'},
       {'index': 5, 'kind': 'STREAM_KIND_SUBTITLE', 'codec': 'subrip', 'language': 'fra'},
       {'index': 6, 'kind': 'STREAM_KIND_SUBTITLE', 'codec': 'hdmv_pgs_subtitle'},
@@ -47,11 +48,11 @@ class _PlayerTransport extends NativeTransport {
 }
 
 Widget _app(_PlayerTransport transport, {bool allowed = true}) => MaterialApp(
-  home: Scaffold(body: MediaPlayback(
+  home: Scaffold(body: SingleChildScrollView(child: MediaPlayback(
     transport: transport, itemId: 'item-1', title: 'Film',
     session: 'session-test', unlock: 'unlock-test', language: 'fr',
     allowed: allowed, nativeSupported: true,
-  )),
+  ))),
 );
 
 void main() {
@@ -70,7 +71,12 @@ void main() {
        'start_position_ms': 120000, 'max_bitrate_bps': 6000000});
     expect(playbackOptions('direct_stream', subtitleIndex: 5), {'mode': 'direct_stream', 'subtitle_stream_index': 5});
     expect(playbackOptions('direct_play', startMs: 120000), {'mode': 'direct_play'});
-    expect(() => playbackOptions('auto', subtitleIndex: 5, startMs: 120000), throwsArgumentError);
+    expect(playbackOptions('auto', subtitleIndex: 5, startMs: 120000)['start_position_ms'], 120000);
+    expect(playbackOptions('adaptive720', bitrate: 3000000, audioIndex: 3, subtitleIndex: 5, startMs: 120000),
+      {'mode': 'hls', 'max_height': 720, 'video_codec': 'h264', 'adaptive': true,
+       'max_bitrate_bps': 3000000, 'audio_stream_index': 3, 'subtitle_stream_index': 5,
+       'start_position_ms': 120000});
+    expect(() => playbackOptions('adaptive720', bitrate: 800000), throwsArgumentError);
     expect(() => playbackOptions('direct_play', audioIndex: 3), throwsArgumentError);
     expect(() => playbackOptions('direct_stream', startMs: 1000), throwsArgumentError);
     expect(() => playbackOptions('unknown'), throwsArgumentError);
@@ -96,6 +102,18 @@ void main() {
     expect(transport.calls, 1);
     expect(transport.options, playbackOptions('auto'));
     expect(find.textContaining('Autorisation de lecture requise'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('resume uses absolute server offset and does not request native seeking', (tester) async {
+    final transport = _PlayerTransport();
+    await tester.pumpWidget(_app(transport));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reprendre à 00:02:00'));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 1);
+    expect((transport.options as Map)['start_position_ms'], 120000);
+    expect(transport.seek, 0);
     expect(tester.takeException(), isNull);
   });
 }
