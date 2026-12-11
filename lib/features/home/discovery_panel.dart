@@ -1,11 +1,37 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
+import 'media_playback.dart';
+import 'playback_screen.dart';
+import 'media_probe.dart';
+import 'tmdb_metadata.dart';
+
+// A single full-page cinema destination for discovery and the local catalogue.
+Future<void> openCinemaDetails(BuildContext context, {
+  required NativeTransport transport, required String session,
+  required String unlock, required String language,
+  required Map<Object?, Object?> item,
+}) => Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute<void>(
+  builder: (_) => DiscoveryPanel(transport: transport, session: session,
+    unlock: unlock, kind: item['kind'] == 'series' ? 'series' : 'movie',
+    language: language, detailItem: item),
+));
+
+Map<Object?, Object?> localCinemaItem(Map<String, Object?> item) {
+  final metadata = associatedTMDB(item);
+  return <Object?, Object?>{
+    'kind': item['kind'], 'local_id': item['id'],
+    'title': catalogueTitle(item), 'overview': metadata?['overview'] ?? item['overview'],
+    'date': metadata?['date'], 'poster_id': metadata?['poster_id'],
+    if (metadata != null) 'tmdb_id': metadata['id'],
+  };
+}
 
 class DiscoveryPanel extends StatefulWidget {
   const DiscoveryPanel({
@@ -23,6 +49,7 @@ class DiscoveryPanel extends StatefulWidget {
     this.groupedSearch = false,
     this.homeShelf = false,
     this.onViewAll,
+    this.detailItem,
   });
 
   final NativeTransport transport;
@@ -38,6 +65,7 @@ class DiscoveryPanel extends StatefulWidget {
   final bool groupedSearch;
   final bool homeShelf;
   final VoidCallback? onViewAll;
+  final Map<Object?, Object?>? detailItem;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -58,6 +86,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   int _totalPages = 1;
   int _featuredIndex = 0;
   bool _browseAll = false;
+  Future<Map<Object?, Object?>>? _cinemaDetails;
+  Future<Map<String, Object?>?>? _cinemaLocal;
+  bool _cinemaBusy = false;
+  String? _cinemaError;
   bool get _shelfMode => !_browseAll && (
     ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
@@ -65,6 +97,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   @override
   void initState() {
     super.initState();
+    if (widget.detailItem != null) {
+      final item = widget.detailItem!;
+      _cinemaDetails = item['tmdb_id'] is int ? _fetchDetails(item) : Future.value(<Object?, Object?>{});
+      _cinemaLocal = _resolveLocalMovie(item);
+      return;
+    }
     widget.scrollController?.addListener(_maybeLoadMore);
     _search.addListener(_searchChanged);
     _query = _search.text.trim();
@@ -73,10 +111,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   @override
   void dispose() {
-    widget.scrollController?.removeListener(_maybeLoadMore);
-    _debounce?.cancel();
-    _search.removeListener(_searchChanged);
-    if (widget.searchController == null) _search.dispose();
+    if (widget.detailItem == null) {
+      widget.scrollController?.removeListener(_maybeLoadMore);
+      _debounce?.cancel();
+      _search.removeListener(_searchChanged);
+      if (widget.searchController == null) _search.dispose();
+    }
     super.dispose();
   }
 
@@ -506,16 +546,137 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     ]);
   }
 
-  void _details(Map<Object?, Object?> item) {
+  Future<void> _details(Map<Object?, Object?> item) => openCinemaDetails(context,
+    transport: widget.transport, session: widget.session, unlock: widget.unlock,
+    language: widget.language, item: item);
+
+  int _detailTab = 0;
+
+  Future<Map<String, Object?>?> _resolveLocalMovie(Map<Object?, Object?> item) async {
+    if (item['kind'] != 'movie' && item['kind'] != 'episode') return null;
+    final id = item['local_id'];
+    final tmdb = item['tmdb_id'];
+    if (id is! String && (tmdb is! int || tmdb <= 0)) return null;
+    final path = id is String ? '/api/v1/media/'+Uri.encodeComponent(id)
+      : '/api/v1/catalog/tmdb/movie/'+tmdb.toString();
+    try {
+      final result = await widget.transport.request('GET', path,
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (result['status'] != 200 || body is! Map ||
+          body['id'] is! String || body['kind'] != item['kind'] ||
+          body['available'] != true || body['can_play'] != true ||
+          (id is String && body['id'] != id)) return null;
+      final local = Map<String, Object?>.from(body);
+      if (tmdb is int && associatedTMDB(local)?['id'] != tmdb) return null;
+      final progress = await widget.transport.request('GET',
+        '/api/v1/media/'+Uri.encodeComponent(local['id'] as String)+'/progress',
+        session: widget.session, unlock: widget.unlock);
+      final data = progress['body'];
+      if (progress['status'] == 200 && data is Map &&
+          data['position'] is int && (data['position'] as int) > 0 &&
+          data['completed'] == false) {
+        local['resume_ms'] = data['position'];
+      }
+      return local;
+    } catch (_) { return null; }
+  }
+
+  Future<void> _playCinema(Map<String, Object?> local, {int startMs = 0}) async {
+    if (_cinemaBusy || !Platform.isMacOS) return;
+    setState(() { _cinemaBusy = true; _cinemaError = null; });
+    try {
+      final result = await presentMediaPlayback(context: context, transport: widget.transport,
+        itemId: local['id'] as String, options: playbackOptions('direct_play'),
+        session: widget.session, unlock: widget.unlock, title: catalogueTitle(local),
+        language: widget.language, startMs: startMs);
+      if (!mounted) return;
+      if (result['status'] != 200) {
+        setState(() => _cinemaError = _label('Original playback unavailable. Check playback settings or access rights.',
+          'Lecture originale indisponible. Vérifiez les réglages de lecture ou les droits d’accès.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Unable to open player.', 'Impossible d’ouvrir le lecteur.'));
+    } finally {
+      if (mounted) setState(() {
+        _cinemaBusy = false;
+        _cinemaLocal = _resolveLocalMovie(widget.detailItem!);
+      });
+    }
+  }
+
+  Future<void> _cinemaSettings(Map<String, Object?> local) async {
+    if (_cinemaBusy) return;
+    setState(() => _cinemaBusy = true);
+    var playing = false;
+    try {
+      await showDialog<void>(context: context, barrierDismissible: false,
+        builder: (context) => StatefulBuilder(builder: (context, update) => PopScope(
+          canPop: !playing, child: AlertDialog(
+            title: Text(_label('Playback settings', 'Réglages de lecture')),
+            content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min, children: [
+                MediaPlayback(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, itemId: local['id'] as String, title: catalogueTitle(local),
+                  language: widget.language, allowed: true,
+                  onBusyChanged: (value) => update(() => playing = value)),
+                MediaProbe(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, itemId: local['id'] as String, language: widget.language),
+              ],
+            ))),
+            actions: [TextButton(onPressed: playing ? null : () => Navigator.pop(context),
+              child: Text(_label('Close', 'Fermer')))],
+          ))));
+    } finally {
+      if (mounted) setState(() {
+        _cinemaBusy = false;
+        _cinemaLocal = _resolveLocalMovie(widget.detailItem!);
+      });
+    }
+  }
+
+  Widget _cinemaActions(Map<Object?, Object?> item) => FutureBuilder<Map<String, Object?>?>(
+    future: _cinemaLocal, builder: (context, snapshot) {
+      final local = snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
+      final canPlay = local != null && Platform.isMacOS && !_cinemaBusy;
+      final resume = local?['resume_ms'];
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
+          MediaAction(label: _label('Watch', 'Regarder'), icon: Icons.play_arrow, primary: true,
+            state: canPlay ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: canPlay ? () => _playCinema(local!) : null),
+          MediaAction(label: _label('Resume', 'Reprendre'), icon: Icons.play_circle_outline,
+            state: canPlay && resume is int ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: canPlay && resume is int ? () => _playCinema(local!, startMs: resume) : null),
+          if (local != null) OutlinedButton.icon(
+            onPressed: canPlay ? () => _cinemaSettings(local) : null,
+            icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
+          for (final action in [
+            (_label('Trailer', 'Bande-annonce'), Icons.movie_outlined),
+            (_label('My list', 'Ma liste'), Icons.add),
+            (_label('Favorites', 'Favoris'), Icons.favorite_border),
+            (_label('Download', 'Télécharger'), Icons.download_outlined),
+            ('Collection', Icons.collections_bookmark_outlined),
+            (_label('Request title', 'Demander le contenu'), Icons.playlist_add),
+            (_label('Mark watched', 'Marquer comme regardé'), Icons.check),
+          ]) MediaAction(label: action.$1, icon: action.$2, state: MediaActionState.notImplemented),
+        ]),
+        const SizedBox(height: MediaDesign.space3),
+        if (snapshot.connectionState != ConnectionState.done || _cinemaBusy)
+          const LinearProgressIndicator()
+        else if (local != null)
+          Text(_label('Available in your library · Original quality', 'Disponible dans votre bibliothèque · Qualité originale'))
+        else
+          Text(_label('No playable local copy available.', 'Aucune copie locale accessible à la lecture.')),
+        if (_cinemaError != null) Text(_cinemaError!),
+      ]);
+    });
+
+  Widget _detailPage(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
-    final details = _fetchDetails(item);
-    var selected = 0;
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (context) => Theme(
-        data: theme,
-        child: StatefulBuilder(builder: (context, setPageState) => Scaffold(
+    return Scaffold(
           body: FutureBuilder<Map<Object?, Object?>>(
-            future: details,
+            future: _cinemaDetails,
             builder: (context, snapshot) {
               final data = snapshot.data ?? <Object?, Object?>{};
               final runtime = data['runtime'];
@@ -529,7 +690,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                   final overview = _detailText(data['overview']).isNotEmpty
                     ? _detailText(data['overview']) : _detailText(item['overview']);
                   return Stack(children: [
-                    Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
+                    Positioned.fill(child: _art(data['backdrop_id'] ?? item['backdrop_id'], backdrop: true)),
                     Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.centerLeft, end: Alignment.centerRight,
@@ -598,40 +759,16 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 SliverToBoxAdapter(child: Padding(
                   padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    // Discovery metadata does not grant playback or account capabilities.
-                    // Keep the planned public actions visible but disabled until the
-                    // server and client provide a verified capability and handler.
-                    Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
-                        for (final action in [
-                          (_label('Watch', 'Regarder'), Icons.play_arrow, true),
-                          (_label('Resume', 'Reprendre'), Icons.play_circle_outline, false),
-                          (widget.language == 'fr' ? 'Bande-annonce' : 'Trailer', Icons.movie_outlined, false),
-                          (widget.language == 'fr' ? 'Ma liste' : 'My list', Icons.add, false),
-                          (widget.language == 'fr' ? 'Favoris' : 'Favorites', Icons.favorite_border, false),
-                          (widget.language == 'fr' ? 'Télécharger' : 'Download', Icons.download_outlined, false),
-                          (widget.language == 'fr' ? 'Collection' : 'Collection', Icons.collections_bookmark_outlined, false),
-                          (_label('Request title', 'Demander le contenu'), Icons.playlist_add, false),
-                          (widget.language == 'fr' ? 'Marquer comme regardé' : 'Mark watched', Icons.check, false),
-                        ])
-                          MediaAction(label: action.$1, icon: action.$2, primary: action.$3,
-                            state: MediaActionState.notImplemented,
-                            reason: _label('Not available yet', 'Pas encore disponible')),
-                      ]),
-                    const SizedBox(height: MediaDesign.space3),
-                    Text(_label(
-                      'Playback and personal actions are not available yet.',
-                      'La lecture et les actions personnelles ne sont pas encore disponibles.'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant)),
+                    _cinemaActions(item),
                     const SizedBox(height: MediaDesign.space6),
                     SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
                       children: [
                         for (final tab in [(0, _label('About', 'À propos')), (1, _label('Cast', 'Distribution')), (2, _label('Crew', 'Équipe technique')), (3, _label('Similar titles', 'Contenus similaires'))])
-                          InkWell(onTap: () => setPageState(() => selected = tab.$1),
+                          InkWell(onTap: () => setState(() => _detailTab = tab.$1),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                               decoration: BoxDecoration(border: Border(bottom: BorderSide(
-                                color: selected == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
+                                color: _detailTab == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
                                 width: 3))),
                               child: Text(tab.$2, style: theme.textTheme.titleSmall),
                             )),
@@ -639,7 +776,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     )),
                     const Divider(height: 1),
                     const SizedBox(height: MediaDesign.space5),
-                    if (selected == 0) ...[
+                    if (_detailTab == 0) ...[
                       const SizedBox(height: MediaDesign.space6),
                       Text('Synopsis',
                         style: theme.textTheme.titleMedium),
@@ -653,9 +790,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                       const LinearProgressIndicator()
                     else if (snapshot.hasError)
                       Text(_label('Additional metadata is temporarily unavailable.', 'Les informations complémentaires sont temporairement indisponibles.'))
-                    else if (selected == 0) _aboutDetails(data, item)
-                    else if (selected == 1) _castShelf(_detailRows(data['cast']))
-                    else if (selected == 2) _crewDetails(data)
+                    else if (_detailTab == 0) _aboutDetails(data, item)
+                    else if (_detailTab == 1) _castShelf(_detailRows(data['cast']))
+                    else if (_detailTab == 2) _crewDetails(data)
                     else ...[
                       _relatedShelf(_label('Similar titles', 'Contenus similaires'), _detailRows(data['similar'])),
                       _relatedShelf(_label('Recommendations', 'Recommandations'), _detailRows(data['recommendations'])),
@@ -667,13 +804,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               ]);
             },
           ),
-        )),
-      ),
-    ));
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.detailItem != null) return _detailPage(widget.detailItem!);
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
