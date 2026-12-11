@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import '../../core/appearance/server_appearance.dart';
 import '../../core/appearance/appearance_assets.dart';
 
@@ -55,6 +56,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Uint8List? _logo;
   Uint8List? _background;
   Timer? _appearanceTimer;
+  bool _checkingUnlock = false;
+  bool _unlockInvalid = false;
+  DateTime? _lastUnlockRenewalAttempt;
   bool _fetchingAppearance = false;
   bool _editingAppearance = false;
   bool _appearanceAvailable = false;
@@ -127,20 +131,75 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _loadOwnProfiles();
     _loadPersonalLanguage();
     _loadLibraryTypes();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onProfilePointer);
+    HardwareKeyboard.instance.addHandler(_onProfileKey);
+    unawaited(_checkProfileUnlock());
     _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       _loadAppearance();
       _loadLibraryTypes();
+      unawaited(_checkProfileUnlock());
     });
   }
 
   @override
   void dispose() {
     _appearanceTimer?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onProfilePointer);
+    HardwareKeyboard.instance.removeHandler(_onProfileKey);
     _streamScroll.dispose();
     _globalSearch.removeListener(_onSearchChanged);
     _globalSearch.dispose();
     super.dispose();
   }
+
+  // Only actual input renews the unlock. Background refreshes merely check it.
+  void _onProfilePointer(PointerEvent event) {
+    if (event is PointerDownEvent || event is PointerSignalEvent) _onProfileActivity();
+  }
+
+  bool _onProfileKey(KeyEvent event) {
+    if (event is KeyDownEvent) _onProfileActivity();
+    return false;
+  }
+
+  void _onProfileActivity() {
+    if (!mounted || _unlockInvalid || _signingOut || _checkingUnlock) return;
+    final now = DateTime.now();
+    final last = _lastUnlockRenewalAttempt;
+    if (last != null && now.difference(last) < const Duration(minutes: 5)) return;
+    _lastUnlockRenewalAttempt = now;
+    unawaited(_checkProfileUnlock(renew: true));
+  }
+
+  Future<void> _checkProfileUnlock({bool renew = false}) async {
+    if (!mounted || _checkingUnlock || _unlockInvalid || _signingOut) return;
+    _checkingUnlock = true;
+    try {
+      final result = await widget.transport.request(renew ? 'POST' : 'GET',
+        '/api/v1/profile/unlock', session: widget.session, unlock: widget.unlock);
+      if (!mounted || _signingOut || _unlockInvalid) return;
+      final status = result['status'];
+      if (status == 401 || status == 403) {
+        _unlockInvalid = true;
+        // Dismiss details and dialogs above this screen before returning to
+        // profile selection; do not treat unrelated permission failures as expiry.
+        final homeRoute = ModalRoute.of(context);
+        if (homeRoute != null && homeRoute.isActive) {
+          Navigator.of(context).popUntil((route) => route == homeRoute);
+        }
+        widget.onLock();
+      } else if (renew && status != 200) {
+        _lastUnlockRenewalAttempt = _unlockRetryTimestamp();
+      }
+    } catch (_) {
+      // A temporary connection failure does not invalidate a profile.
+      if (renew) _lastUnlockRenewalAttempt = _unlockRetryTimestamp();
+    } finally {
+      _checkingUnlock = false;
+    }
+  }
+
+  DateTime _unlockRetryTimestamp() => DateTime.now().subtract(const Duration(minutes: 4, seconds: 30));
 
   Future<void> _loadPersonalLanguage() async {
     try {
