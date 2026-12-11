@@ -26,6 +26,10 @@ char *lartheca_redeem(LarthecaHandle *handle, const char *path,
                       const char *body);
 /* Returns an owned server ticket without a redemption secret. */
 char *lartheca_server_locator(LarthecaHandle *handle);
+/* Starts a playback session and returns a loopback URL, never the server token. */
+char *lartheca_playback_start(LarthecaHandle *handle, const char *item,
+    const char *options, const char *session, const char *unlock, const char *nonce);
+void lartheca_playback_stop(LarthecaHandle *handle);
 void lartheca_disconnect(LarthecaHandle *handle);
 void lartheca_free(char *value);
 
