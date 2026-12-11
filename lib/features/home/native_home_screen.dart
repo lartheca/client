@@ -13,6 +13,7 @@ import 'create_profile_dialog.dart';
 import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
+import 'arr_integrations.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
 import 'personalized_home.dart';
@@ -1405,8 +1406,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             ),
           const SizedBox(height: 8),
         ] else
-          const Text('Configuration and connection testing are not yet available.'),
-        for (final entry in entries.where((entry) => !metadata || (entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv')))
+          ArrIntegrations(transport: widget.transport, session: widget.session,
+            unlock: widget.unlock, language: _appearance.string('default_language', 'en')),
+        for (final entry in entries.where((entry) => metadata
+          ? entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv'
+          : !const ['Prowlarr', 'Sonarr', 'Radarr'].contains(entry.$1)))
           Card(child: ListTile(
             leading: Icon(metadata ? Icons.storage_outlined : Icons.extension_outlined),
             title: Text(entry.$1),
