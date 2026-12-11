@@ -17,11 +17,13 @@ String catalogueTitle(Map<String, Object?> item) =>
 /// Only use the existing server artwork proxy, never remote URLs or API keys.
 class TMDBPoster extends StatefulWidget {
   const TMDBPoster({super.key, required this.transport, required this.session,
-    required this.unlock, required this.artworkId});
+    required this.unlock, required this.artworkId, this.width = 92, this.height = 138});
   final NativeTransport transport;
   final String session;
   final String unlock;
   final Object? artworkId;
+  final double width;
+  final double height;
   @override
   State<TMDBPoster> createState() => _TMDBPosterState();
 }
@@ -56,7 +58,7 @@ class _TMDBPosterState extends State<TMDBPoster> {
   @override
   Widget build(BuildContext context) => ClipRRect(
     borderRadius: BorderRadius.circular(10),
-    child: SizedBox(width: 92, height: 138, child: ColoredBox(
+    child: SizedBox(width: widget.width, height: widget.height, child: ColoredBox(
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: FutureBuilder<Uint8List?>(future: _image, builder: (context, snapshot) =>
         snapshot.connectionState == ConnectionState.done && snapshot.data != null
