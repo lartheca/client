@@ -7,9 +7,13 @@ import '../../core/design/media_design.dart';
 import 'playback_screen.dart';
 
 const textSubtitleCodecs = {'subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'};
+const bitmapSubtitleCodecs = {'hdmv_pgs_subtitle', 'dvd_subtitle'};
+bool _allowsBitmapBurn(String selection) => const {'360','480','720','1080',
+  'hevc360','hevc480','hevc720','hevc1080'}.contains(selection);
 
 Map<String, Object?> playbackOptions(String selection, {
   int? audioIndex, int? subtitleIndex, int startMs = 0, int? bitrate,
+  bool burnSubtitle = false,
 }) {
   final base = switch (selection) {
     'auto' => <String, Object?>{
@@ -31,12 +35,17 @@ Map<String, Object?> playbackOptions(String selection, {
       'mode': 'hls', 'max_height': int.parse(selection.substring(8)),
       'video_codec': 'h264', 'adaptive': true,
     },
+    'adaptivehevc480' || 'adaptivehevc720' || 'adaptivehevc1080' => <String, Object?>{
+      'mode': 'hls', 'max_height': int.parse(selection.substring(12)),
+      'video_codec': 'hevc', 'adaptive': true,
+    },
     'hevc360' || 'hevc480' || 'hevc720' || 'hevc1080' => <String, Object?>{
       'mode': 'hls', 'max_height': int.parse(selection.substring(4)), 'video_codec': 'hevc',
     },
     _ => throw ArgumentError('Unknown playback selection'),
   };
   if (startMs < 0 || (selection == 'direct_stream' && startMs != 0) ||
+      (burnSubtitle && (subtitleIndex == null || startMs != 0 || !_allowsBitmapBurn(selection))) ||
       (bitrate != null && (bitrate < 500000 || bitrate > 12000000 ||
         (base['mode'] != 'auto' && base['mode'] != 'hls'))) ||
       (selection == 'direct_play' && (audioIndex != null || subtitleIndex != null)) ||
@@ -48,6 +57,7 @@ Map<String, Object?> playbackOptions(String selection, {
   if (bitrate != null) base['max_bitrate_bps'] = bitrate;
   if (audioIndex != null) base['audio_stream_index'] = audioIndex;
   if (subtitleIndex != null) base['subtitle_stream_index'] = subtitleIndex;
+  if (burnSubtitle) base['subtitle_mode'] = 'burn';
   if (startMs > 0 && (base['mode'] == 'auto' || base['mode'] == 'hls')) {
     base['start_position_ms'] = startMs;
   }
@@ -191,7 +201,11 @@ class _MediaPlaybackState extends State<MediaPlayback> {
   Iterable<Map<String, Object?>> get _audioTracks =>
     _tracks.where((s) => s['kind'] == 'STREAM_KIND_AUDIO');
   Iterable<Map<String, Object?>> get _subtitleTracks =>
-    _tracks.where((s) => s['kind'] == 'STREAM_KIND_SUBTITLE' && textSubtitleCodecs.contains(s['codec']));
+    _tracks.where((s) => s['kind'] == 'STREAM_KIND_SUBTITLE' &&
+      (textSubtitleCodecs.contains(s['codec']) ||
+        (_allowsBitmapBurn(_selection) && bitmapSubtitleCodecs.contains(s['codec']))));
+  bool get _burnSubtitle => _subtitle != null && _tracks.any((s) =>
+    s['index'] == _subtitle && s['kind'] == 'STREAM_KIND_SUBTITLE' && bitmapSubtitleCodecs.contains(s['codec']));
 
   String _trackLabel(Map<String, Object?> s) => [
     '#'+s['index'].toString(),
@@ -207,6 +221,11 @@ class _MediaPlaybackState extends State<MediaPlayback> {
     if (start == null || (_duration != null && start > 0 && start >= _duration!)) {
       setState(() => _error = _t('Enter a valid position within the video (HH:MM:SS).',
         'Saisissez une position valide dans la vidéo (HH:MM:SS).'));
+      return;
+    }
+    if (_burnSubtitle && start > 0) {
+      setState(() => _error = _t('Burned bitmap subtitles require playback from the beginning. Use Direct Play for local bitmap subtitles and resume.',
+        'L’incrustation des sous-titres image nécessite un départ à zéro. Utilisez Direct Play pour les sous-titres image et la reprise locale.'));
       return;
     }
     if (_selection == 'direct_stream' && start > 0) {
@@ -228,7 +247,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         setState(() => _error = _t('Adaptive HLS requires a source of at least 480p.', 'Le HLS adaptatif nécessite une source d’au moins 480p.'));
         return;
       }
-      final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate);
+      final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate, burnSubtitle: _burnSubtitle);
       final result = await presentMediaPlayback(
         context: context, transport: widget.transport,
         itemId: widget.itemId, options: options,
@@ -297,13 +316,16 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             for (final height in ['360', '480', '720', '1080'])
               DropdownMenuItem(value: 'hevc'+height, child: Text('HLS · HEVC · '+height+'p')),
             for (final height in ['480', '720', '1080'])
-              DropdownMenuItem(value: 'adaptive'+height, child: Text(_t('Adaptive', 'Adaptatif')+' · 360–'+height+'p')),
+              DropdownMenuItem(value: 'adaptive'+height, child: Text(_t('Adaptive', 'Adaptatif')+' · H.264 · 360–'+height+'p')),
+            for (final height in ['480', '720', '1080'])
+              DropdownMenuItem(value: 'adaptivehevc'+height, child: Text(_t('Adaptive', 'Adaptatif')+' · HEVC · 360–'+height+'p')),
 
           ],
           onChanged: _busy ? null : (value) {
             if (value != null) setState(() {
               _selection = value;
               if (value == 'direct_play') { _audio = null; _subtitle = null; }
+              if (!_allowsBitmapBurn(value) && _burnSubtitle) _subtitle = null;
               if (value == 'direct_play' || value == 'direct_stream' ||
                   (value.startsWith('adaptive') && (_bitrate ?? 1500000) < 1500000)) _bitrate = null;
             });
@@ -354,17 +376,20 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           DropdownButtonFormField<int>(
             key: ValueKey('subtitle-$_subtitle'),
             initialValue: _subtitle ?? -1, isExpanded: true,
-            decoration: InputDecoration(labelText: _t('Text subtitles', 'Sous-titres textuels')),
+            decoration: InputDecoration(labelText: _t('Server subtitles', 'Sous-titres serveur')),
             items: [
               DropdownMenuItem(value: -1, child: Text(_t('Off', 'Désactivés'))),
               for (final track in _subtitleTracks)
-                DropdownMenuItem(value: track['index'] as int, child: Text(_trackLabel(track), overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: track['index'] as int, child: Text(_trackLabel(track)+
+                  (bitmapSubtitleCodecs.contains(track['codec']) ? _t(' · burned', ' · incrustés') : ''), overflow: TextOverflow.ellipsis)),
             ],
             onChanged: _busy ? null : (v) => setState(() => _subtitle = v == -1 ? null : v),
           ),
           if (_selection == 'auto') Text(_t('Selecting a server track can require conversion. For original audio and subtitles, choose tracks in the player.',
             'Sélectionner une piste ici peut nécessiter une conversion. Pour les pistes originales, choisissez-les dans le lecteur.'), style: Theme.of(context).textTheme.bodySmall),
-          if (_subtitle != null) Text(_t('Extracted server text subtitles do not preserve image tracks or styling.',
+          if (_burnSubtitle) Text(_t('Bitmap subtitles are permanently rendered into the transcoded video. Start from zero; no adaptive mode.',
+            'Les sous-titres image sont incrustés dans la vidéo transcodée. Départ à zéro, sans mode adaptatif.'), style: Theme.of(context).textTheme.bodySmall),
+          if (_subtitle != null && !_burnSubtitle) Text(_t('Extracted server text subtitles do not preserve image tracks or styling.',
             'Les sous-titres textuels extraits par le serveur ne préservent pas les pistes image ni leur style.'), style: Theme.of(context).textTheme.bodySmall),
         ],
       ],
