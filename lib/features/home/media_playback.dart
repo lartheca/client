@@ -6,26 +6,61 @@ import 'package:flutter/material.dart';
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
 
-/// Conservative AVPlayer capability set: SDR H.264 and AAC in MP4/MOV or HLS.
-/// Never claim hardware-dependent HEVC/HDR support without checking it.
-Map<String, Object?> playbackOptions(String selection) => switch (selection) {
-  'auto' => {
-    'mode': 'auto',
-    'capabilities': {
-      'containers': ['mov', 'mp4'],
-      'video_codecs': ['h264'],
-      'audio_codecs': ['aac'],
-      'hls': true,
-      'hdr': false,
-      'max_height': 1080,
+const textSubtitleCodecs = {'subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'};
+
+Map<String, Object?> playbackOptions(String selection, {
+  int? audioIndex, int? subtitleIndex, int startMs = 0,
+}) {
+  final base = switch (selection) {
+    'auto' => <String, Object?>{
+      'mode': 'auto',
+      'capabilities': {
+        'containers': ['mov', 'mp4'],
+        'video_codecs': ['h264'],
+        'audio_codecs': ['aac'],
+        'hls': true,
+        'hdr': false,
+        'max_height': 1080,
+      },
     },
-  },
-  'direct_play' || 'direct_stream' => {'mode': selection},
-  '360' || '480' || '720' || '1080' => {
-    'mode': 'hls', 'max_height': int.parse(selection), 'video_codec': 'h264',
-  },
-  _ => throw ArgumentError('Unknown playback selection'),
-};
+    'direct_play' || 'direct_stream' => <String, Object?>{'mode': selection},
+    '360' || '480' || '720' || '1080' => <String, Object?>{
+      'mode': 'hls', 'max_height': int.parse(selection), 'video_codec': 'h264',
+    },
+    'hevc360' || 'hevc480' || 'hevc720' || 'hevc1080' => <String, Object?>{
+      'mode': 'hls', 'max_height': int.parse(selection.substring(4)), 'video_codec': 'hevc',
+    },
+    _ => throw ArgumentError('Unknown playback selection'),
+  };
+  if (startMs < 0 ||
+      (selection == 'direct_play' && (audioIndex != null || subtitleIndex != null)) ||
+      (subtitleIndex != null && startMs != 0) ||
+      (audioIndex != null && (audioIndex < 0 || audioIndex > 2147483646)) ||
+      (subtitleIndex != null && (subtitleIndex < 0 || subtitleIndex > 2147483646))) {
+    throw ArgumentError('Incompatible playback options');
+  }
+  if (audioIndex != null) base['audio_stream_index'] = audioIndex;
+  if (subtitleIndex != null) base['subtitle_stream_index'] = subtitleIndex;
+  if (startMs > 0 && (base['mode'] == 'auto' || base['mode'] == 'hls')) {
+    base['start_position_ms'] = startMs;
+  }
+  return base;
+}
+
+String formatPlaybackPosition(int ms) {
+  final seconds = ms ~/ 1000;
+  return [seconds ~/ 3600, (seconds ~/ 60) % 60, seconds % 60]
+      .map((v) => v.toString().padLeft(2, '0')).join(':');
+}
+
+int? parsePlaybackPosition(String value) {
+  final text = value.trim();
+  if (text.isEmpty) return 0;
+  if (!RegExp(r'^\d{1,5}:\d{2}:\d{2}$').hasMatch(text)) return null;
+  final parts = text.split(':').map(int.parse).toList();
+  if (parts[1] >= 60 || parts[2] >= 60) return null;
+  return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+}
 
 class MediaPlayback extends StatefulWidget {
   const MediaPlayback({
@@ -40,7 +75,6 @@ class MediaPlayback extends StatefulWidget {
     this.nativeSupported,
     this.onBusyChanged,
   });
-
   final NativeTransport transport;
   final String session;
   final String unlock;
@@ -50,7 +84,6 @@ class MediaPlayback extends StatefulWidget {
   final bool allowed;
   final bool? nativeSupported;
   final ValueChanged<bool>? onBusyChanged;
-
   @override
   State<MediaPlayback> createState() => _MediaPlaybackState();
 }
@@ -58,20 +91,130 @@ class MediaPlayback extends StatefulWidget {
 class _MediaPlaybackState extends State<MediaPlayback> {
   String _selection = 'auto';
   bool _busy = false;
+  bool _loadingTracks = false;
+  bool _tracksLoaded = false;
+  bool _loadingProgress = false;
+  bool _progressAvailable = false;
+  bool _completed = false;
+  int _savedPosition = 0;
+  int? _duration;
+  int? _audio;
+  int? _subtitle;
+  List<Map<String, Object?>> _tracks = [];
+  final _position = TextEditingController();
   String? _error;
-
+  String? _trackError;
+  String? _progressError;
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
   bool get _enabled => widget.allowed && (widget.nativeSupported ?? Platform.isMacOS);
+  String get _mediaPath => '/api/v1/media/'+Uri.encodeComponent(widget.itemId);
 
-  Future<void> _play() async {
-    if (!_enabled || _busy) return;
+  @override
+  void initState() {
+    super.initState();
+    if (_enabled) _loadProgress();
+  }
+
+  @override
+  void dispose() {
+    _position.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadProgress() async {
+    if (_loadingProgress || !_enabled) return;
+    setState(() { _loadingProgress = true; _progressError = null; });
+    try {
+      final result = await widget.transport.request('GET', '$_mediaPath/progress',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      setState(() {
+        _progressAvailable = result['status'] == 200 && data is Map &&
+          data['position'] is int && (data['position'] as int) >= 0 && data['completed'] is bool;
+        if (_progressAvailable && data is Map) {
+          _savedPosition = data['position'] as int;
+          _completed = data['completed'] as bool;
+        } else {
+          _progressError = _t('Saved progress unavailable.', 'Progression enregistrée indisponible.');
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() { _progressAvailable = false;
+        _progressError = _t('Saved progress unavailable.', 'Progression enregistrée indisponible.'); });
+    } finally {
+      if (mounted) setState(() => _loadingProgress = false);
+    }
+  }
+
+  Future<void> _loadTracks() async {
+    if (_loadingTracks || !_enabled || _busy) return;
+    setState(() { _loadingTracks = true; _trackError = null; });
+    try {
+      final result = await widget.transport.request('GET', '$_mediaPath/probe',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      if (result['status'] != 200 || data is! Map || data['streams'] is! List) {
+        setState(() => _trackError = _t('Track information unavailable.', 'Informations des pistes indisponibles.'));
+        return;
+      }
+      final seen = <int>{};
+      final tracks = <Map<String, Object?>>[];
+      for (final stream in (data['streams'] as List).whereType<Map>()) {
+        final index = stream['index'];
+        if (index is int && index >= 0 && index < 2147483647 && seen.add(index)) {
+          tracks.add(Map<String, Object?>.from(stream));
+        }
+      }
+      setState(() {
+        _tracksLoaded = true;
+        _tracks = tracks;
+        _duration = data['duration_ms'] is int && (data['duration_ms'] as int) > 0
+          ? data['duration_ms'] as int : null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _trackError = _t('Unable to inspect tracks.', 'Impossible d’analyser les pistes.'));
+    } finally {
+      if (mounted) setState(() => _loadingTracks = false);
+    }
+  }
+
+  Iterable<Map<String, Object?>> get _audioTracks =>
+    _tracks.where((s) => s['kind'] == 'STREAM_KIND_AUDIO');
+  Iterable<Map<String, Object?>> get _subtitleTracks =>
+    _tracks.where((s) => s['kind'] == 'STREAM_KIND_SUBTITLE' && textSubtitleCodecs.contains(s['codec']));
+
+  String _trackLabel(Map<String, Object?> s) => [
+    '#'+s['index'].toString(),
+    if (s['language'] is String && (s['language'] as String).isNotEmpty) s['language'],
+    if (s['title'] is String && (s['title'] as String).isNotEmpty) s['title'],
+    if (s['codec'] is String) (s['codec'] as String).toUpperCase(),
+    if (s['channels'] is int && (s['channels'] as int) > 0) s['channels'].toString()+' ch',
+  ].join(' · ');
+
+  Future<void> _play({int? resumeMs}) async {
+    if (!_enabled || _busy || _loadingTracks || _loadingProgress) return;
+    final start = resumeMs ?? parsePlaybackPosition(_position.text);
+    if (start == null || (_duration != null && start > 0 && start >= _duration!)) {
+      setState(() => _error = _t('Enter a valid position within the video (HH:MM:SS).',
+        'Saisissez une position valide dans la vidéo (HH:MM:SS).'));
+      return;
+    }
+    if (_subtitle != null && start > 0) {
+      setState(() => _error = _t('Server text subtitles require starting from zero.',
+        'Les sous-titres du serveur nécessitent un démarrage à zéro.'));
+      return;
+    }
     setState(() { _busy = true; _error = null; });
     widget.onBusyChanged?.call(true);
     try {
+      final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start);
       final result = await widget.transport.playMedia(
-        itemId: widget.itemId, options: jsonEncode(playbackOptions(_selection)),
+        itemId: widget.itemId, options: jsonEncode(options),
         session: widget.session, unlock: widget.unlock,
         title: widget.title, language: widget.language,
+        clientStartPositionMs: options.containsKey('start_position_ms') ? 0 : start,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
@@ -86,6 +229,11 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           _ => _t('Unable to open the native player.', 'Impossible d’ouvrir le lecteur natif.'),
         });
       }
+      final body = result['body'];
+      if (mounted && body is Map && body['progress_saved'] == false) {
+        setState(() => _error = _t('Playback progress could not be saved.', 'La progression n’a pas pu être enregistrée.'));
+      }
+      await _loadProgress();
     } catch (_) {
       if (mounted) setState(() => _error = _t('Unable to open the native player.', 'Impossible d’ouvrir le lecteur natif.'));
     } finally {
@@ -101,11 +249,20 @@ class _MediaPlaybackState extends State<MediaPlayback> {
     crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: MediaDesign.space5),
       FilledButton.icon(
-        onPressed: !_enabled || _busy ? null : _play,
+        onPressed: !_enabled || _busy || _loadingTracks || _loadingProgress ? null : () => _play(),
         icon: const Icon(Icons.play_arrow),
         label: Text(_busy ? _t('Opening player…', 'Ouverture du lecteur…') : _t('Watch', 'Regarder')),
       ),
       if (_enabled) ...[
+        if (_progressAvailable && !_completed && _savedPosition > 0)
+          OutlinedButton.icon(
+            onPressed: _busy || _loadingTracks || _loadingProgress ? null : () => _play(resumeMs: _savedPosition),
+            icon: const Icon(Icons.play_circle_outline),
+            label: Text(_t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(_savedPosition))),
+        if (_progressAvailable && _completed)
+          Text(_t('Previously completed', 'Déjà terminé')),
+        if (_progressError != null)
+          Text(_progressError!, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: MediaDesign.space3),
         DropdownButtonFormField<String>(
           initialValue: _selection,
@@ -116,14 +273,57 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             const DropdownMenuItem(value: 'direct_play', child: Text('Direct Play')),
             const DropdownMenuItem(value: 'direct_stream', child: Text('Direct Stream')),
             for (final height in ['360', '480', '720', '1080'])
-              DropdownMenuItem(value: height, child: Text('HLS · ${height}p')),
+              DropdownMenuItem(value: height, child: Text('HLS · H.264 · '+height+'p')),
+            for (final height in ['360', '480', '720', '1080'])
+              DropdownMenuItem(value: 'hevc'+height, child: Text('HLS · HEVC · '+height+'p')),
           ],
           onChanged: _busy ? null : (value) {
-            if (value != null) setState(() => _selection = value);
+            if (value != null) setState(() {
+              _selection = value;
+              if (value == 'direct_play') { _audio = null; _subtitle = null; }
+            });
           },
         ),
+        const SizedBox(height: MediaDesign.space3),
+        TextField(controller: _position, enabled: !_busy,
+          keyboardType: TextInputType.datetime,
+          decoration: InputDecoration(labelText: _t('Start position (HH:MM:SS)', 'Position de départ (HH:MM:SS)'),
+            hintText: '00:00:00')),
+        if (!_tracksLoaded)
+          TextButton.icon(onPressed: _busy || _loadingTracks ? null : _loadTracks,
+            icon: const Icon(Icons.tune), label: Text(_t('Load audio and subtitles', 'Charger les pistes audio et sous-titres'))),
+        if (_loadingTracks) const LinearProgressIndicator(),
+        if (_trackError != null) Text(_trackError!),
+        if (_tracksLoaded && _selection != 'direct_play') ...[
+          const SizedBox(height: MediaDesign.space3),
+          DropdownButtonFormField<int>(
+            key: ValueKey('audio-$_audio'),
+            initialValue: _audio ?? -1, isExpanded: true,
+            decoration: InputDecoration(labelText: _t('Audio track', 'Piste audio')),
+            items: [
+              DropdownMenuItem(value: -1, child: Text(_t('Default', 'Par défaut'))),
+              for (final track in _audioTracks)
+                DropdownMenuItem(value: track['index'] as int, child: Text(_trackLabel(track), overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: _busy ? null : (v) => setState(() => _audio = v == -1 ? null : v),
+          ),
+          const SizedBox(height: MediaDesign.space3),
+          DropdownButtonFormField<int>(
+            key: ValueKey('subtitle-$_subtitle'),
+            initialValue: _subtitle ?? -1, isExpanded: true,
+            decoration: InputDecoration(labelText: _t('Text subtitles', 'Sous-titres textuels')),
+            items: [
+              DropdownMenuItem(value: -1, child: Text(_t('Off', 'Désactivés'))),
+              for (final track in _subtitleTracks)
+                DropdownMenuItem(value: track['index'] as int, child: Text(_trackLabel(track), overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: _busy ? null : (v) => setState(() => _subtitle = v == -1 ? null : v),
+          ),
+          if (_subtitle != null) Text(_t('Text subtitles require starting from zero.',
+            'Les sous-titres textuels nécessitent un démarrage à zéro.'), style: Theme.of(context).textTheme.bodySmall),
+        ],
       ],
-      if (_busy) ...[
+      if (_busy || _loadingProgress) ...[
         const SizedBox(height: MediaDesign.space3),
         const LinearProgressIndicator(),
       ],
