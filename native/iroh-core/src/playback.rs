@@ -188,7 +188,7 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
         let (send, recv) = conn.open_bi().await?;
         let io = TokioIo::new(tokio::io::join(recv, send));
         let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await?;
-        tokio::spawn(async move { let _ = connection.await; });
+        tokio::spawn(async move { let _keep_alive = conn; let _ = connection.await; });
         Ok::<_, anyhow::Error>(sender.send_request(upstream).await?)
     }).await.context("media request timeout")??;
     let (parts, body) = remote.into_parts();
@@ -198,7 +198,8 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
     let mut builder = Response::builder().status(parts.status).header(header::CACHE_CONTROL, "private, no-store");
     if is_playlist && parts.status == StatusCode::OK {
         let bytes = tokio::time::timeout(Duration::from_secs(30),
-            Limited::new(body, 1024 * 1024).collect()).await??.to_bytes();
+            Limited::new(body, 1024 * 1024).collect()).await?
+            .map_err(|_| anyhow::anyhow!("playlist exceeds limit or is incomplete"))?.to_bytes();
         let text = playlist(&bytes, &bridge.token)?;
         return Ok(builder.header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
             .header(header::CONTENT_LENGTH, text.len())
