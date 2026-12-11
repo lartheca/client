@@ -995,8 +995,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         ListTile(leading: Icon(rpc.connected ? Icons.check_circle_outline : Icons.info_outline),
           title: Text(status), subtitle: Text(_accountLabel('Activity may be visible to others. Restricted media are never published.',
             'Votre activité peut être visible par d’autres personnes. Les médias sensibles ne sont jamais publiés.'))),
+        if (rpc.enabled && rpc.diagnostic == 'permission_denied')
+          Padding(padding: const EdgeInsets.all(12), child: Text(_accountLabel(
+            'Automatic retries are paused. macOS denied the local IPC connection. A compatible local Discord integration is required.',
+            'Les tentatives automatiques sont suspendues. macOS refuse la connexion IPC locale. Une intégration Discord locale compatible est nécessaire.'))),
         if (rpc.enabled) Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
-          onPressed: rpc.refresh, icon: const Icon(Icons.refresh), label: Text(_accountLabel('Retry connection', 'Réessayer la connexion')))),
+          onPressed: rpc.retry, icon: const Icon(Icons.refresh), label: Text(_accountLabel('Retry connection', 'Réessayer la connexion')))),
       ]);
     },
   );
