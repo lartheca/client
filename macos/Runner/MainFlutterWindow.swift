@@ -378,6 +378,8 @@ private final class PlaybackSheet: NSObject {
   private var observedPlayback = false
   private var lastSaveTime = ProcessInfo.processInfo.systemUptime
   private var lastSavedPosition: Int64?
+  private var lastSavedCompleted: Bool?
+  private var completionPosition: Int64?
   private var progressInFlight = false
 
   init(url: URL, subtitleURL: URL?, title: String, mode: String, closeLabel: String,
@@ -465,6 +467,7 @@ private final class PlaybackSheet: NSObject {
           guard let self, self.onClose != nil, let position = self.positionMs() else { return }
           // With a probe duration, never mark an unexpectedly truncated HLS job complete.
           self.completed = self.sourceDurationMs.map { position >= max(0, $0 - 3000) } ?? true
+          self.completionPosition = self.completed ? position : nil
           self.observedPlayback = true
           self.save(position, completed: self.completed, force: true)
         }
@@ -531,8 +534,8 @@ private final class PlaybackSheet: NSObject {
   private func tick(_ time: CMTime) {
     guard onClose != nil, let position = positionMs(time) else { return }
     let seconds = CMTimeGetSeconds(time)
-    // Cues are on the source timeline. The server requires offset zero
-    // when an extracted subtitle track is selected.
+    // The server rebases extracted WebVTT cues to the requested playback
+    // start, so compare against the player timeline, not source progress.
     if !cues.isEmpty {
       var low = 0
       var high = cues.count
@@ -552,8 +555,9 @@ private final class PlaybackSheet: NSObject {
     let baseline = sourceOffsetMs + clientStartMs
     if abs(position - baseline) >= 500 { observedPlayback = true }
     if observedPlayback {
-      if completed && lastSavedPosition.map({ position + 3000 < $0 }) == true {
+      if completed && completionPosition.map({ position + 3000 < $0 }) == true {
         completed = false
+        completionPosition = nil
       }
       save(position, completed: completed, force: false)
     }
@@ -561,7 +565,7 @@ private final class PlaybackSheet: NSObject {
 
   private func save(_ position: Int64, completed: Bool, force: Bool) {
     guard !progressInFlight,
-          force || (position != lastSavedPosition &&
+          force || ((position != lastSavedPosition || completed != lastSavedCompleted) &&
             ProcessInfo.processInfo.systemUptime - lastSaveTime >= 20) else { return }
     lastSaveTime = ProcessInfo.processInfo.systemUptime
     progressInFlight = true
@@ -570,6 +574,7 @@ private final class PlaybackSheet: NSObject {
       self.progressInFlight = false
       if saved {
         self.lastSavedPosition = position
+        self.lastSavedCompleted = completed
         if !self.failed && self.statusLabel.stringValue == self.progressFailureLabel {
           self.statusLabel.stringValue = self.mode
         }
@@ -701,7 +706,9 @@ class MainFlutterWindow: NSWindow {
       switch mode {
       case "direct_play": label = "Direct Play"
       case "direct_stream": label = "Direct Stream"
-      default: label = fr ? "HLS · Transcodage" : "HLS · Transcoding"
+      default: label = options["adaptive"] as? Bool == true
+        ? (fr ? "HLS · Adaptatif" : "HLS · Adaptive")
+        : (fr ? "HLS · Transcodage" : "HLS · Transcoding")
       }
       let sheet = PlaybackSheet(url: url, subtitleURL: subtitleURL,
         title: args["title"] as? String ?? "Lartheca",
