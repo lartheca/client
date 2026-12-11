@@ -1,4 +1,5 @@
 import Cocoa
+import MediaPlayer
 import CryptoKit
 import AppIntents
 import UniformTypeIdentifiers
@@ -308,6 +309,9 @@ class MainFlutterWindow: NSWindow {
   private var playbackWindowLevel: NSWindow.Level?
   private var playbackWindowMinimum: NSSize?
   private var playbackWindowZoomEnabled: Bool?
+  private var systemPlaybackOwner: String?
+  private var systemPlaybackChannel: FlutterMethodChannel?
+  private var systemPlaybackTargets: [(MPRemoteCommand, Any)] = []
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -320,6 +324,13 @@ class MainFlutterWindow: NSWindow {
       name: "lartheca/iroh",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    let systemChannel = FlutterMethodChannel(name: "lartheca/playback-system",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    systemPlaybackChannel = systemChannel
+    systemChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(false); return }
+      self.handleSystemPlayback(call, result: result)
+    }
     channel.setMethodCallHandler { [weak self, transport] call, result in
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
@@ -344,12 +355,114 @@ class MainFlutterWindow: NSWindow {
         }
         self.pickAppearanceImage(result: result)
       } else {
+        if ["playbackStop", "disconnect", "clearSession", "forget"].contains(call.method) {
+          self?.clearSystemPlayback()
+        }
         transport.invoke(call, result: result)
       }
     }
 
     originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  // Apple's system media UI controls the active Lartheca player, not a second
+  // AVPlayer or a second media grant. No content titles or URLs are exported.
+  private func handleSystemPlayback(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "toggleFullscreen" {
+      guard playbackWindowFrame == nil else { result(false); return }
+      toggleFullScreen(nil)
+      result(true)
+      return
+    }
+    guard let args = call.arguments as? [String: Any],
+          let owner = args["owner"] as? String, owner.count <= 40,
+          !owner.isEmpty else { result(false); return }
+    switch call.method {
+    case "begin":
+      clearSystemPlayback()
+      systemPlaybackOwner = owner
+      installSystemPlaybackCommands(owner)
+      result(true)
+    case "clear":
+      if systemPlaybackOwner == owner { clearSystemPlayback() }
+      result(nil)
+    case "update":
+      guard systemPlaybackOwner == owner,
+            let pos = args["positionMs"] as? NSNumber,
+            let dur = args["durationMs"] as? NSNumber,
+            let rate = args["rate"] as? NSNumber,
+            let playing = args["playing"] as? Bool,
+            let seekable = args["seekable"] as? Bool else { result(false); return }
+      let position = pos.doubleValue / 1000
+      let duration = dur.doubleValue / 1000
+      let speed = rate.doubleValue
+      guard position.isFinite, duration.isFinite, speed.isFinite,
+            position >= 0, duration >= 0, speed > 0, speed <= 16 else { result(false); return }
+      var info: [String: Any] = [
+        MPMediaItemPropertyTitle: "Lartheca",
+        MPNowPlayingInfoPropertyElapsedPlaybackTime: duration > 0 ? min(position, duration) : position,
+        MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0.0,
+        MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue
+      ]
+      if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+      let center = MPNowPlayingInfoCenter.default()
+      center.nowPlayingInfo = info
+      center.playbackState = playing ? .playing : .paused
+      let commands = MPRemoteCommandCenter.shared()
+      commands.changePlaybackPositionCommand.isEnabled = seekable
+      commands.skipBackwardCommand.isEnabled = seekable
+      commands.skipForwardCommand.isEnabled = seekable
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func installSystemPlaybackCommands(_ owner: String) {
+    let center = MPRemoteCommandCenter.shared()
+    let actions: [(MPRemoteCommand, String)] = [
+      (center.playCommand, "play"), (center.pauseCommand, "pause"),
+      (center.togglePlayPauseCommand, "toggle"),
+      (center.skipBackwardCommand, "back"), (center.skipForwardCommand, "forward"),
+      (center.changePlaybackPositionCommand, "seek")
+    ]
+    center.skipBackwardCommand.preferredIntervals = [10]
+    center.skipForwardCommand.preferredIntervals = [10]
+    for (command, action) in actions {
+      command.isEnabled = action == "play" || action == "pause" || action == "toggle"
+      let target = command.addTarget { [weak self] event in
+        var data: [String: Any] = ["owner": owner, "action": action]
+        if action == "seek" {
+          guard let event = event as? MPChangePlaybackPositionCommandEvent,
+                event.positionTime.isFinite, event.positionTime >= 0 else {
+            return .commandFailed
+          }
+          data["positionMs"] = event.positionTime * 1000
+        }
+        // Remote commands may arrive off the Flutter/AppKit main thread.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.systemPlaybackOwner == owner else { return }
+          self.systemPlaybackChannel?.invokeMethod("command", arguments: data)
+        }
+        return .success
+      }
+      systemPlaybackTargets.append((command, target))
+    }
+  }
+
+  private func clearSystemPlayback() {
+    guard systemPlaybackOwner != nil || !systemPlaybackTargets.isEmpty else { return }
+    systemPlaybackOwner = nil
+    for (command, target) in systemPlaybackTargets {
+      command.removeTarget(target)
+      command.isEnabled = false
+    }
+    systemPlaybackTargets.removeAll()
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    center.playbackState = .stopped
   }
 
   // A compact, always-on-top main window uses the existing Flutter texture.
