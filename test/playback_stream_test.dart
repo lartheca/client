@@ -48,5 +48,10 @@ void main() {
     expect(playbackErrorCategory('Failed to open http://127.0.0.1:1234/private/file'), 'media open failed');
     expect(playbackErrorCategory('Connection refused'), 'connection refused');
     expect(playbackErrorCategory('secret-token'), 'native player error');
+    expect(playbackErrorCategory('Unable to load playlist /private/tmp/test.m3u'), 'internal playlist rejected');
+    expect(playbackErrorCategory('VideoToolbox video output failed'), 'video output error');
+    expect(redactPlaybackLog('Failed to open http://127.0.0.1:1234/0123456789abcdef0123456789abcdef/file'), 'Failed to open [url]');
+    expect(redactPlaybackLog('Unable to load playlist /private/tmp/test.m3u'), 'Unable to load playlist [path]');
+    expect(redactPlaybackLog('Authorization: Bearer secret'), 'Authorization: [credential]');
   });
 }
