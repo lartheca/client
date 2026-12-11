@@ -15,6 +15,7 @@ import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
+import 'personalized_home.dart';
 import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
@@ -370,6 +371,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         style: theme.textTheme.bodyMedium),
                       const SizedBox(height: MediaDesign.space6),
                     ],
+                    if (!searching)
+                      PersonalizedHomePanel(
+                        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                        language: language, onLibraries: () => _openArea(5)),
                     DiscoveryPanel(
                       key: ValueKey('$mode-movie-$language'),
                       transport: widget.transport,
