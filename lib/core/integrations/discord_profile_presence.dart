@@ -135,7 +135,10 @@ class DiscordProfilePresence extends ChangeNotifier {
             if (!ok) {
               await rpc.dispose();
               if (_rpc == rpc) _rpc = null;
-              if (!_disposed) notifyListeners();
+              if (!_disposed) {
+                if (kDebugMode) debugPrint('Lartheca Discord: '+diagnostic);
+                notifyListeners();
+              }
               continue;
             }
           }
@@ -164,7 +167,10 @@ class DiscordProfilePresence extends ChangeNotifier {
       _rpc = null;
       if (old != null) await old.dispose();
       if (!_disposed) notifyListeners();
-    } finally { _running = false; }
+    } finally {
+      _running = false;
+      if (_pending && !_disposed) refresh();
+    }
   }
 
   @override
