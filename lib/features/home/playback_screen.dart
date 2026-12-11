@@ -129,6 +129,11 @@ class PlaybackOutcome {
 /// Open a grant, present the integrated video screen, and always stop the
 /// grant afterwards. Automatic fallback is limited to startup incompatibility,
 /// never authentication or mid-play errors.
+/// An explicit request must never silently receive a different quality mode.
+bool acceptsPlaybackMode(Object? requested, Object? actual) =>
+    const {'direct_play', 'direct_stream', 'hls'}.contains(actual) &&
+    (requested == 'auto' || requested == actual);
+
 Future<Map<String, Object?>> presentMediaPlayback({
   required BuildContext context,
   required NativeTransport transport,
@@ -140,6 +145,7 @@ Future<Map<String, Object?>> presentMediaPlayback({
   required String language,
   required int startMs,
   int? sourceDurationMs,
+  String? sourceVideoDescription,
 }) async {
   final automatic = options['mode'] == 'auto';
   var requested = Map<String, Object?>.of(options);
@@ -183,6 +189,9 @@ Future<Map<String, Object?>> presentMediaPlayback({
             subtitle.pathSegments.first != url.pathSegments.first))) {
         return {'error': 'Invalid native playback grant'};
       }
+      if (!acceptsPlaybackMode(requested['mode'], mode)) {
+        return {'status': 422, 'body': {'diagnostic': 'requested quality unavailable'}};
+      }
       lastMode = mode;
       // If automatic mode selected conversion rather than the original,
       // use the actual server offset to avoid waiting for all prior segments.
@@ -208,6 +217,7 @@ Future<Map<String, Object?>> presentMediaPlayback({
           transport: transport, itemId: itemId, session: session, unlock: unlock,
           sourceOffsetMs: offset, clientStartMs: offset > 0 ? 0 : startMs,
           sourceDurationMs: sourceDurationMs,
+          sourceVideoDescription: sourceVideoDescription,
         ));
       PlaybackOutcome? outcome;
       try {
@@ -260,6 +270,7 @@ class PlaybackScreen extends StatefulWidget {
     required this.transport, required this.itemId, required this.session,
     required this.unlock, required this.sourceOffsetMs, required this.clientStartMs,
     required this.sourceDurationMs,
+    this.sourceVideoDescription,
   });
   final PlaybackResources resources;
   final Uri url;
@@ -276,6 +287,7 @@ class PlaybackScreen extends StatefulWidget {
   final int sourceOffsetMs;
   final int clientStartMs;
   final int? sourceDurationMs;
+  final String? sourceVideoDescription;
 
   @override
   State<PlaybackScreen> createState() => _PlaybackScreenState();
@@ -297,6 +309,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   bool _windowChanging = false;
   String _hardwareDecoder = '';
   String _videoSize = '';
+  final Map<String, double> _performance = {};
   String? _lastNativeError;
   bool _closing = false;
   bool _opened = false;
@@ -502,6 +515,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           } else {
             final value = double.tryParse(raw);
             if (value != null && value.isFinite && value >= 0) {
+              _performance[name] = value;
               values.add(name+'='+value.toStringAsFixed(2));
             }
           }
@@ -723,7 +737,19 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           title: Text(_t('Playback information', 'Informations de lecture')),
           content: Text([
             _mode,
-            if (_videoSize.isNotEmpty) _videoSize,
+            if (widget.sourceVideoDescription != null)
+              _t('Original source: ', 'Source originale : ')+widget.sourceVideoDescription!,
+            if (_videoSize.isNotEmpty)
+              _t('Decoded resolution: ', 'Résolution décodée : ')+_videoSize,
+            if (_performance['frame-drop-count'] != null)
+              _t('Dropped video output frames: ', 'Images perdues à la sortie vidéo : ')+
+                _performance['frame-drop-count']!.toInt().toString(),
+            if (_performance['decoder-frame-drop-count'] != null)
+              _t('Dropped decoder frames: ', 'Images perdues au décodage : ')+
+                _performance['decoder-frame-drop-count']!.toInt().toString(),
+            if (_performance['demuxer-cache-duration'] != null)
+              _t('Buffered media: ', 'Tampon vidéo : ')+
+                _performance['demuxer-cache-duration']!.toStringAsFixed(1)+' s',
             _t('Hardware decoder: ', 'Décodeur matériel : ')+
               (_hardwareDecoder.isEmpty ? _t('Not measured', 'Non mesuré') :
                 _hardwareDecoder == 'no' ? _t('Software', 'Logiciel') : _hardwareDecoder),
