@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'home_preferences.dart';
 
 import '../../core/api/native_transport.dart';
 import 'media_playback.dart';
@@ -42,12 +45,17 @@ String homeVideoTitle(Map<String, Object?> item) {
 class PersonalizedHomePanel extends StatefulWidget {
   const PersonalizedHomePanel({super.key, required this.transport,
     required this.session, required this.unlock, required this.language,
-    required this.onLibraries});
+    required this.onLibraries, this.preferences = const HomePreferences(),
+    this.onlySection, this.onCustomize, this.motionDuration});
   final NativeTransport transport;
   final String session;
   final String unlock;
   final String language;
   final VoidCallback onLibraries;
+  final HomePreferences preferences;
+  final String? onlySection;
+  final VoidCallback? onCustomize;
+  final Duration? motionDuration;
 
   @override
   State<PersonalizedHomePanel> createState() => _PersonalizedHomePanelState();
@@ -86,7 +94,8 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
   void didUpdateWidget(covariant PersonalizedHomePanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.transport != widget.transport || oldWidget.session != widget.session ||
-        oldWidget.unlock != widget.unlock || oldWidget.language != widget.language) {
+        oldWidget.unlock != widget.unlock || oldWidget.language != widget.language ||
+        oldWidget.onlySection != widget.onlySection) {
       _load();
     }
   }
@@ -102,7 +111,7 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
       _watchlist = [];
     });
     try {
-      final result = await widget.transport.request('GET', '/api/v1/home?limit=12',
+      final result = await widget.transport.request('GET', widget.onlySection == null ? '/api/v1/home?limit=12' : '/api/v1/home?limit=20',
         session: widget.session, unlock: widget.unlock);
       if (!mounted || generation != _generation) return;
       final data = result['body'];
@@ -193,67 +202,148 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     }
   }
 
-  Widget _shelf(String title, List<Map<String, Object?>> rows, {required bool resume}) {
+  Future<void> _quickAction(Map<String, Object?> item, String action) async {
+    if (_opening || _loading) return;
+    if (action == 'clear_resume') {
+      await _removeResume(item);
+      return;
+    }
+    setState(() { _opening = true; _error = null; });
+    final generation = _generation;
+    final path = '/api/v1/media/${Uri.encodeComponent(item['id'] as String)}';
+    final transport = widget.transport;
+    final session = widget.session;
+    final unlock = widget.unlock;
+    try {
+      final flags = action == 'favorite' || action == 'watchlist';
+      final endpoint = '$path/${flags ? "flags" : "progress"}';
+      final current = await transport.request('GET', endpoint, session: session, unlock: unlock);
+      if (!mounted || generation != _generation) return;
+      final data = current['body'];
+      if (current['status'] != 200 || data is! Map ||
+          (flags && (data['favorite'] is! bool || data['watchlist'] is! bool)) ||
+          (!flags && data['completed'] is! bool)) {
+        throw StateError('Personal state unavailable');
+      }
+      final body = flags ? {
+        'favorite': action == 'favorite' ? data['favorite'] != true : data['favorite'],
+        'watchlist': action == 'watchlist' ? data['watchlist'] != true : data['watchlist'],
+      } : {'position': 0, 'completed': data['completed'] != true};
+      final result = await transport.request('PUT', endpoint,
+        session: session, unlock: unlock, body: jsonEncode(body));
+      if (!mounted || generation != _generation) return;
+      if (result['status'] != 204) throw StateError('Not saved');
+      await _load();
+    } catch (_) {
+      if (mounted && generation == _generation) {
+        setState(() => _error = _t('Personal action not confirmed.', 'Action personnelle non confirmée.'));
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Widget _tile(Map<String, Object?> item, double width, {required bool resume}) {
     final theme = Theme.of(context);
-    final scale = MediaQuery.textScalerOf(context);
-    final shelfHeight = MediaDesign.posterWidth * 1.5 + scale.scale(76) + 12;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text(title, style: theme.textTheme.titleLarge),
-      const SizedBox(height: 8),
-      SizedBox(height: shelfHeight, child: ListView.separated(
-        scrollDirection: Axis.horizontal, itemCount: rows.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 12),
-        itemBuilder: (context, index) {
-          final item = rows[index];
-          return SizedBox(width: MediaDesign.posterWidth, child: InkWell(
-            borderRadius: MediaDesign.panelCorners(theme),
-            onTap: _opening ? null : () => _open(item),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Stack(children: [
-                TMDBPoster(transport: widget.transport, session: widget.session,
-                  unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
-                  width: MediaDesign.posterWidth, height: MediaDesign.posterWidth * 1.5),
-                if (resume) Positioned(top: 4, right: 4,
-                  child: IconButton.filledTonal(
-                    tooltip: _t('Remove from continue watching', 'Retirer de « À reprendre »'),
-                    onPressed: _opening || _loading ? null : () => _removeResume(item),
-                    icon: const Icon(Icons.close, size: 18))),
-              ]),
-              const SizedBox(height: 8),
-              Flexible(child: Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall)),
-              const SizedBox(height: 3),
-              Text(resume
-                ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
-                : item['kind'] == 'movie' ? _t('Film', 'Film') : _t('Episode', 'Épisode'),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-            ]),
-          ));
-        },
-      )),
-      const SizedBox(height: 20),
-    ]);
+    final id = item['id'];
+    final favorite = _favorites.any((row) => row['id'] == id);
+    final listed = _watchlist.any((row) => row['id'] == id);
+    return InkWell(
+      borderRadius: MediaDesign.panelCorners(theme),
+      onTap: _opening || _loading ? null : () => _open(item),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: width, height: width * 1.5, child: MediaPosterHover(
+          duration: widget.motionDuration,
+          overlay: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (resume) IconButton.filledTonal(
+              tooltip: _t('Remove from continue watching', 'Retirer de « À reprendre »'),
+              onPressed: _opening || _loading ? null : () => _removeResume(item),
+              icon: const Icon(Icons.close, size: 18)),
+            PopupMenuButton<String>(
+              enabled: !_opening && !_loading,
+              tooltip: _t('Quick actions', 'Actions rapides'),
+              icon: const Icon(Icons.more_vert, color: Colors.white, shadows: [Shadow(blurRadius: 6, color: Colors.black)]),
+              onSelected: (action) => _quickAction(item, action),
+              itemBuilder: (_) => [
+                PopupMenuItem(value: 'watchlist', child: Text(listed
+                  ? _t('Remove from my list', 'Retirer de Ma liste') : _t('Toggle my list', 'Ajouter / retirer de Ma liste'))),
+                PopupMenuItem(value: 'favorite', child: Text(favorite
+                  ? _t('Remove from favorites', 'Retirer des favoris') : _t('Toggle favorite', 'Ajouter / retirer des favoris'))),
+                PopupMenuItem(value: 'watched', child: Text(item['completed'] == true
+                  ? _t('Mark unwatched', 'Marquer comme non regardé') : _t('Mark watched', 'Marquer comme regardé'))),
+                if (resume) PopupMenuItem(value: 'clear_resume', child: Text(_t('Remove resume', 'Retirer de « À reprendre »'))),
+              ],
+            ),
+          ]),
+          child: TMDBPoster(transport: widget.transport, session: widget.session,
+            unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
+            width: width, height: width * 1.5),
+        )),
+        const SizedBox(height: 8),
+        Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleSmall),
+        const SizedBox(height: 3),
+        Text(resume ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
+          : item['completed'] == true ? _t('Watched', 'Regardé')
+          : item['kind'] == 'movie' ? _t('Film', 'Film') : _t('Episode', 'Épisode'),
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+      ]),
+    );
+  }
+
+  Widget _shelf(String title, List<Map<String, Object?>> rows, {required bool resume}) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = MediaDesign.adaptivePosterWidth(constraints.maxWidth);
+      final scale = MediaQuery.textScalerOf(context);
+      final height = width * 1.5 + scale.scale(58) + 10;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(title, style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 10),
+        if (widget.onlySection != null)
+          Wrap(spacing: 14, runSpacing: 16, children: [
+            for (final item in rows) SizedBox(width: width, child: _tile(item, width, resume: resume)),
+          ])
+        else
+          SizedBox(height: height, child: ListView.separated(
+            scrollDirection: Axis.horizontal, itemCount: rows.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (_, index) => SizedBox(width: width,
+              child: _tile(rows[index], width, resume: resume)),
+          )),
+        const SizedBox(height: 12),
+      ]);
+    });
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget build(BuildContext context) {
+    final sections = {'resume': _resume, 'watchlist': _watchlist, 'favorites': _favorites, 'recent': _recent};
+    final keys = widget.onlySection == null
+      ? widget.preferences.sections.where((key) => !widget.preferences.hidden.contains(key))
+      : [widget.onlySection!];
+    final visible = keys.where((key) => sections[key]?.isNotEmpty == true).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Expanded(child: Text(_t('Your library', 'Votre bibliothèque'),
+        Expanded(child: Text(widget.onlySection == null ? _t('Your library', 'Votre bibliothèque')
+          : homeSectionLabel(widget.onlySection!, widget.language),
           style: Theme.of(context).textTheme.headlineSmall)),
-        TextButton(onPressed: _opening ? null : widget.onLibraries, child: Text(_t('Libraries', 'Bibliothèques'))),
+        if (widget.onlySection == null) ...[
+          if (widget.onCustomize != null) IconButton(tooltip: _t('Customize home', 'Personnaliser l’accueil'),
+            onPressed: widget.onCustomize, icon: const Icon(Icons.tune)),
+          TextButton(onPressed: _opening ? null : widget.onLibraries, child: Text(_t('Libraries', 'Bibliothèques'))),
+        ],
         IconButton(onPressed: _loading || _opening ? null : _load, icon: const Icon(Icons.refresh),
           tooltip: _t('Refresh library', 'Actualiser la bibliothèque')),
       ]),
       if (_loading || _opening) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
-      if (!_loading && _error == null && _resume.isEmpty && _recent.isEmpty && _favorites.isEmpty && _watchlist.isEmpty)
-        Text(_t('No playable local videos yet.', 'Aucune vidéo locale disponible pour le moment.')),
-      if (_resume.isNotEmpty) _shelf(_t('Continue watching', 'Reprendre la lecture'), _resume, resume: true),
-      if (_watchlist.isNotEmpty) _shelf(_t('My list', 'Ma liste'), _watchlist, resume: false),
-      if (_favorites.isNotEmpty) _shelf(_t('Favorites', 'Favoris'), _favorites, resume: false),
-      if (_recent.isNotEmpty) _shelf(_t('Recently added', 'Derniers ajouts'), _recent, resume: false),
-      const SizedBox(height: 16),
-    ],
-  );
+      if (!_loading && _error == null && visible.isEmpty)
+        Text(widget.onlySection == null ? _t('No playable videos in visible sections.', 'Aucune vidéo dans les sections visibles.')
+          : _t('This list is empty.', 'Cette liste est vide.')),
+      for (final key in visible)
+        _shelf(widget.onlySection == null ? homeSectionLabel(key, widget.language)
+          : _t('Saved titles', 'Titres enregistrés'), sections[key]!, resume: key == 'resume'),
+      const SizedBox(height: 8),
+    ]);
+  }
 }
