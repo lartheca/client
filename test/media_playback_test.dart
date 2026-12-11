@@ -4,12 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lartheca/core/api/native_transport.dart';
 import 'package:lartheca/features/home/media_playback.dart';
+import 'package:lartheca/features/home/playback_screen.dart';
 
 class _PlayerTransport extends NativeTransport {
   int calls = 0;
   Object? options;
-  int status = 200;
-  int seek = 0;
+  int status = 403;
+  int stops = 0;
+
+  @override
+  Future<void> stopPlayback() async { stops++; }
 
   @override
   Future<Map<String, Object?>> request(String method, String path, {String body = '', String session = '', String unlock = ''}) async {
@@ -27,22 +31,17 @@ class _PlayerTransport extends NativeTransport {
   }
 
   @override
-  Future<Map<String, Object?>> playMedia({
+  Future<Map<String, Object?>> startPlayback({
     required String itemId,
     required String options,
     required String session,
     required String unlock,
-    required String title,
-    required String language,
-    int clientStartPositionMs = 0,
-    int? sourceDurationMs,
   }) async {
     calls++;
     expect(itemId, 'item-1');
     expect(session, 'session-test');
     expect(unlock, 'unlock-test');
     this.options = jsonDecode(options);
-    seek = clientStartPositionMs;
     return {'status': status};
   }
 }
@@ -56,6 +55,15 @@ Widget _app(_PlayerTransport transport, {bool allowed = true}) => MaterialApp(
 );
 
 void main() {
+  test('only private session asset URLs are accepted', () {
+    const root = 'http://127.0.0.1:12345/0123456789abcdef0123456789abcdef/';
+    expect(playbackLoopbackUri(root+'file'), isNotNull);
+    expect(playbackLoopbackUri(root+'index.m3u8'), isNotNull);
+    expect(playbackLoopbackUri(root+'subtitles.vtt', subtitle: true), isNotNull);
+    expect(playbackLoopbackUri(root+'file?token=secret'), isNull);
+    expect(playbackLoopbackUri('http://example.org:12345/0123456789abcdef0123456789abcdef/file'), isNull);
+    expect(playbackLoopbackUri(root+'../file'), isNull);
+  });
   test('quality options conform to REST mode-specific validation', () {
     expect(playbackOptions('direct_play'), {'mode': 'direct_play'});
     expect(playbackOptions('direct_stream'), {'mode': 'direct_stream'});
@@ -64,7 +72,10 @@ void main() {
     expect(auto['mode'], 'auto');
     final caps = auto['capabilities'] as Map;
     expect(caps['hdr'], false);
-    expect(caps['video_codecs'], ['h264']);
+    expect(caps['video_codecs'], containsAll(['h264', 'hevc', 'av1']));
+    expect(caps['containers'], contains('matroska'));
+    expect(caps['audio_codecs'], contains('dts'));
+    expect(caps['max_height'], 4320);
     expect(caps['hls'], true);
     expect(playbackOptions('hevc1080', audioIndex: 3, startMs: 120000, bitrate: 6000000),
       {'mode': 'hls', 'max_height': 1080, 'video_codec': 'hevc', 'audio_stream_index': 3,
@@ -105,15 +116,15 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('resume uses absolute server offset and does not request native seeking', (tester) async {
+  testWidgets('automatic resume first attempts original stream without server offset', (tester) async {
     final transport = _PlayerTransport();
     await tester.pumpWidget(_app(transport));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reprendre à 00:02:00'));
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
-    expect((transport.options as Map)['start_position_ms'], 120000);
-    expect(transport.seek, 0);
+    expect((transport.options as Map).containsKey('start_position_ms'), false);
+    expect(transport.stops, 1);
     expect(tester.takeException(), isNull);
   });
 }
