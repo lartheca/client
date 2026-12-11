@@ -119,7 +119,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (!mounted || details['can_request'] != true) return;
         _trackingEnabled = true;
         unawaited(_refreshAcquisition(item, automatic: true));
-        _acquisitionTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        var trackingTicks = 0;
+        _acquisitionTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+          trackingTicks++;
+          final active = _tracking?['stage'] == 'downloading' && !_trackingStale;
+          if (!active && trackingTicks % 5 != 0) return;
           if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
           final lifecycle = WidgetsBinding.instance.lifecycleState;
           if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
@@ -878,12 +882,23 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     if (size is num && remaining is num && size >= remaining && remaining >= 0) {
       facts.add('${_transferBytes(size - remaining)} / ${_transferBytes(size)}');
     }
-    if (speed is num && speed > 0) {
-      facts.add('≈ ${_transferBytes(speed)}/s');
+    if (speed is num && speed.isFinite && speed > 0) {
+      final rate = speed < 1048576
+        ? '${(speed / 1024).toStringAsFixed(1)} ${_label("KiB", "Kio")}/s'
+        : '${_transferBytes(speed)}/s';
+      facts.add('≈ $rate');
     }
-    if (eta is num && eta > 0) {
+    if (eta is num && eta.isFinite && eta > 0 && eta <= 7 * 86400) {
       final minutes = (eta / 60).ceil();
-      facts.add(_label('$minutes min remaining', '$minutes min restantes'));
+      if (minutes >= 60) {
+        final hours = minutes ~/ 60;
+        final remainder = minutes % 60;
+        facts.add(_label('${hours}h ${remainder}m remaining', '${hours} h ${remainder} min restantes'));
+      } else {
+        facts.add(_label('$minutes min remaining', '$minutes min restantes'));
+      }
+    } else if (row?['stage'] == 'downloading') {
+      facts.add(_label('Remaining time unknown', 'Temps restant indéterminé'));
     }
     if (episodes is int && episodes > 0) {
       facts.add(_label('$episodes episodes with files', '$episodes épisodes avec fichiers'));
@@ -901,7 +916,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           const SizedBox(height: 10),
           LinearProgressIndicator(value: progress.toDouble()),
           const SizedBox(height: 4),
-          Text('${(progress * 100).toStringAsFixed(0)} %'),
+          Text('${(progress * 100).toStringAsFixed(progress > 0 && progress < 0.01 ? 2 : 0)} %'),
         ],
         if (facts.isNotEmpty) Text(facts.join(' · ')),
         if (row?['status'] == 'file_present' && row?['stage'] == 'file_present')
@@ -914,7 +929,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (_trackingStale)
           Text(_label('Last update unavailable; displayed values may be stale.', 'Dernière actualisation indisponible ; les valeurs affichées peuvent être anciennes.')),
         if (_trackingEnabled && row?['status'] != 'already_available')
-          Text(_label('Automatic refresh every 15 seconds while this page is open.', 'Actualisation automatique toutes les 15 secondes sur cette fiche.'),
+          Text(row?['stage'] == 'downloading' && !_trackingStale
+            ? _label('Automatic refresh every 3 seconds.', 'Actualisation automatique toutes les 3 secondes.')
+            : _label('Automatic refresh every 15 seconds while this page is open.', 'Actualisation automatique toutes les 15 secondes sur cette fiche.'),
             style: Theme.of(context).textTheme.bodySmall),
       ]),
     ));
