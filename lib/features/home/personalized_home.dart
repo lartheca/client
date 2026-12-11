@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import 'media_playback.dart';
+import 'discovery_panel.dart';
+import '../../core/design/media_design.dart';
 import 'tmdb_metadata.dart';
 
 List<Map<String, Object?>> homeVideos(Object? raw, {required bool resume}) {
@@ -131,29 +133,9 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
         return;
       }
       final current = Map<String, Object?>.from(body);
-      final title = homeVideoTitle({...current, 'series_title': item['series_title']});
-      var playing = false;
-      await showDialog<void>(
-        context: context, barrierDismissible: false,
-        builder: (context) => StatefulBuilder(builder: (context, update) =>
-          PopScope(canPop: !playing, child: AlertDialog(
-            title: Text(title),
-            content: SizedBox(width: 460, child: SingleChildScrollView(child: Column(
-              mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (associatedTMDB(current) != null)
-                  TMDBMetadataSummary(item: current, transport: transport,
-                    session: session, unlock: unlock, language: language),
-                if (associatedTMDB(current) == null && current['overview'] is String)
-                  Text(current['overview'] as String),
-                MediaPlayback(transport: transport, session: session, unlock: unlock,
-                  itemId: id, title: title, language: language, allowed: true,
-                  onBusyChanged: (value) => update(() => playing = value)),
-              ],
-            ))),
-            actions: [TextButton(onPressed: playing ? null : () => Navigator.pop(context),
-              child: Text(language == 'fr' ? 'Fermer' : 'Close'))],
-          ))),
-      );
+      await openCinemaDetails(context, transport: transport, session: session,
+        unlock: unlock, language: language, item: localCinemaItem(current)
+          ..['title'] = homeVideoTitle({...current, 'series_title': item['series_title']}));
       if (mounted && generation == _generation) await _load();
     } catch (_) {
       if (mounted && generation == _generation) await _load();
@@ -167,30 +149,27 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Text(title, style: theme.textTheme.titleLarge),
       const SizedBox(height: 8),
-      SizedBox(height: 248, child: ListView.separated(
+      SizedBox(height: 270, child: ListView.separated(
         scrollDirection: Axis.horizontal, itemCount: rows.length,
         separatorBuilder: (context, index) => const SizedBox(width: 12),
         itemBuilder: (context, index) {
           final item = rows[index];
-          return SizedBox(width: 164, child: Card(
-            margin: EdgeInsets.zero, clipBehavior: Clip.antiAlias,
-            child: InkWell(onTap: _opening ? null : () => _open(item), child: Padding(
-              padding: const EdgeInsets.all(10), child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Center(child: TMDBPoster(transport: widget.transport,
-                    session: widget.session, unlock: widget.unlock,
-                    artworkId: associatedTMDB(item)?['poster_id'])),
-                  const SizedBox(height: 8),
-                  Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall),
-                  const Spacer(),
-                  Text(resume
-                    ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
-                    : item['kind'] == 'movie' ? _t('Film', 'Film') : _t('Episode', 'Épisode'),
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-                ],
-              ),
-            )),
+          return SizedBox(width: MediaDesign.posterWidth, child: InkWell(
+            borderRadius: MediaDesign.panelCorners(theme),
+            onTap: _opening ? null : () => _open(item),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TMDBPoster(transport: widget.transport, session: widget.session,
+                unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
+                width: MediaDesign.posterWidth, height: MediaDesign.posterWidth * 1.5),
+              const SizedBox(height: 8),
+              Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall),
+              const SizedBox(height: 3),
+              Text(resume
+                ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
+                : item['kind'] == 'movie' ? _t('Film', 'Film') : _t('Episode', 'Épisode'),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+            ]),
           ));
         },
       )),
