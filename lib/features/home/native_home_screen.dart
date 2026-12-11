@@ -15,6 +15,7 @@ import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'arr_integrations.dart';
+import 'download_settings.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
 import 'personalized_home.dart';
@@ -1505,9 +1506,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       (_accountLabel('External integrations', 'Intégrations'), Icons.extension_outlined),
       (_accountLabel('About', 'À propos'), Icons.info_outline),
       (_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
+      (_accountLabel('Downloads', 'Téléchargements'), Icons.download_outlined),
     ];
     Widget content;
-    if (_adminSection == 8) {
+    if (_adminSection == 9) {
+      content = DownloadSettings(transport: widget.transport, session: widget.session,
+        unlock: widget.unlock, language: _effectiveLanguage);
+    } else if (_adminSection == 8) {
       content = LibrariesPanel(
         key: const ValueKey('admin-libraries'),
         transport: widget.transport, session: widget.session, unlock: widget.unlock,
