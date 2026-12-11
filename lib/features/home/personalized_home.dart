@@ -56,6 +56,9 @@ class PersonalizedHomePanel extends StatefulWidget {
 class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
   List<Map<String, Object?>> _resume = [];
   List<Map<String, Object?>> _recent = [];
+  List<Map<String, Object?>> _favorites = [];
+  List<Map<String, Object?>> _watchlist = [];
+  bool? _wasCurrent;
   int _generation = 0;
   bool _loading = true;
   bool _opening = false;
@@ -66,6 +69,17 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    final returned = _wasCurrent == false && current;
+    _wasCurrent = current;
+    if (returned) WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_opening && !_loading) _load();
+    });
   }
 
   @override
@@ -84,6 +98,8 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
       _error = null;
       _resume = [];
       _recent = [];
+      _favorites = [];
+      _watchlist = [];
     });
     try {
       final result = await widget.transport.request('GET', '/api/v1/home?limit=12',
@@ -95,6 +111,8 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
             data['resume'] is List && data['recent'] is List) {
           _resume = homeVideos(data['resume'], resume: true);
           _recent = homeVideos(data['recent'], resume: false);
+          _favorites = homeVideos(data['favorites'], resume: false);
+          _watchlist = homeVideos(data['watchlist'], resume: false);
         } else {
           _error = switch (result['status']) {
             401 || 403 => _t('Local catalogue unavailable for this profile.', 'Catalogue local indisponible pour ce profil.'),
@@ -144,6 +162,37 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     }
   }
 
+  Future<void> _removeResume(Map<String, Object?> item) async {
+    if (_opening || _loading) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(_t('Remove from continue watching?', 'Retirer de « À reprendre » ?')),
+      content: Text(_t('The playback position will be reset. Your file will not be deleted.',
+        'La position de lecture sera remise à zéro. Le fichier ne sera pas supprimé.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_t('Cancel', 'Annuler'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(_t('Remove', 'Retirer'))),
+      ],
+    ));
+    if (!mounted || confirmed != true || _opening || _loading) return;
+    setState(() => _opening = true);
+    try {
+      final result = await widget.transport.request('PUT',
+        '/api/v1/media/${Uri.encodeComponent(item['id'] as String)}/progress',
+        session: widget.session, unlock: widget.unlock,
+        body: '{"position":0,"completed":false}');
+      if (!mounted) return;
+      if (result['status'] == 204) {
+        await _load();
+      } else {
+        setState(() => _error = _t('Unable to remove playback position.', 'Impossible de retirer la position de lecture.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = _t('Update not confirmed.', 'Modification non confirmée.'));
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
   Widget _shelf(String title, List<Map<String, Object?>> rows, {required bool resume}) {
     final theme = Theme.of(context);
     final scale = MediaQuery.textScalerOf(context);
@@ -160,9 +209,16 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
             borderRadius: MediaDesign.panelCorners(theme),
             onTap: _opening ? null : () => _open(item),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              TMDBPoster(transport: widget.transport, session: widget.session,
-                unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
-                width: MediaDesign.posterWidth, height: MediaDesign.posterWidth * 1.5),
+              Stack(children: [
+                TMDBPoster(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
+                  width: MediaDesign.posterWidth, height: MediaDesign.posterWidth * 1.5),
+                if (resume) Positioned(top: 4, right: 4,
+                  child: IconButton.filledTonal(
+                    tooltip: _t('Remove from continue watching', 'Retirer de « À reprendre »'),
+                    onPressed: _opening || _loading ? null : () => _removeResume(item),
+                    icon: const Icon(Icons.close, size: 18))),
+              ]),
               const SizedBox(height: 8),
               Flexible(child: Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleSmall)),
@@ -191,9 +247,11 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
       ]),
       if (_loading || _opening) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
-      if (!_loading && _error == null && _resume.isEmpty && _recent.isEmpty)
+      if (!_loading && _error == null && _resume.isEmpty && _recent.isEmpty && _favorites.isEmpty && _watchlist.isEmpty)
         Text(_t('No playable local videos yet.', 'Aucune vidéo locale disponible pour le moment.')),
       if (_resume.isNotEmpty) _shelf(_t('Continue watching', 'Reprendre la lecture'), _resume, resume: true),
+      if (_watchlist.isNotEmpty) _shelf(_t('My list', 'Ma liste'), _watchlist, resume: false),
+      if (_favorites.isNotEmpty) _shelf(_t('Favorites', 'Favoris'), _favorites, resume: false),
       if (_recent.isNotEmpty) _shelf(_t('Recently added', 'Derniers ajouts'), _recent, resume: false),
       const SizedBox(height: 16),
     ],
