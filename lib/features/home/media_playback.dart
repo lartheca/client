@@ -224,6 +224,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         session: widget.session, unlock: widget.unlock,
         title: widget.title, language: widget.language,
         clientStartPositionMs: options.containsKey('start_position_ms') ? 0 : start,
+        sourceDurationMs: _duration,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
@@ -239,7 +240,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         });
       }
       final body = result['body'];
-      if (mounted && body is Map && body['progress_saved'] == false) {
+      if (mounted && result['status'] == 200 && body is Map && body['progress_saved'] == false) {
         setState(() => _error = _t('Playback progress could not be saved.', 'La progression n’a pas pu être enregistrée.'));
       }
       await _loadProgress();
