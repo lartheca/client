@@ -1,4 +1,6 @@
 import Cocoa
+import MediaPlayer
+import CryptoKit
 import AppIntents
 import UniformTypeIdentifiers
 import FlutterMacOS
@@ -9,6 +11,9 @@ import Darwin
 private final class NativeTransport: @unchecked Sendable {
   typealias Connect = @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>) -> OpaquePointer?
   typealias Request = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias UploadChunk = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<UInt8>, UInt, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias PlaybackStart = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias PlaybackStop = @convention(c) (OpaquePointer) -> Void
   typealias Redeem = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias Locator = @convention(c) (OpaquePointer) -> UnsafeMutablePointer<CChar>?
   typealias Disconnect = @convention(c) (OpaquePointer) -> Void
@@ -147,6 +152,7 @@ private final class NativeTransport: @unchecked Sendable {
       try storeSaved(["locator": try locator(), "session": session, "email": email])
       return nil
     case "clearSession":
+      if let handle, let stop = try? symbol("lartheca_playback_stop", as: PlaybackStop.self) { stop(handle) }
       if var saved = try loadSaved() {
         saved["session"] = ""
         try storeSaved(saved)
@@ -160,6 +166,53 @@ private final class NativeTransport: @unchecked Sendable {
     case "disconnect":
       try close()
       return nil
+    case "playbackStart":
+      guard let handle, let item = args["item"] as? String,
+            let options = args["options"] as? String,
+            let session = args["session"] as? String,
+            let unlock = args["unlock"] as? String,
+            [item, options, session, unlock].allSatisfy({ !$0.utf8.contains(0) }),
+            options.utf8.count <= 8192 else { throw Failure.arguments }
+      let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+      let start = try symbol("lartheca_playback_start", as: PlaybackStart.self)
+      let free = try symbol("lartheca_free", as: Free.self)
+      let response = item.withCString { i in options.withCString { o in
+        session.withCString { s in unlock.withCString { u in
+          nonce.withCString { n in start(handle, i, o, s, u, n) }
+        } }
+      } }
+      guard let response else { throw Failure.connection }
+      defer { free(response) }
+      return try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8))
+    case "playbackStop":
+      if let handle {
+        let stop = try symbol("lartheca_playback_stop", as: PlaybackStop.self)
+        stop(handle)
+      }
+      return nil
+    case "uploadChunk":
+      guard let handle, let path = args["path"] as? String,
+            let body = args["body"] as? FlutterStandardTypedData,
+            let session = args["session"] as? String,
+            let unlock = args["unlock"] as? String,
+            !session.isEmpty, !unlock.isEmpty,
+            !body.data.isEmpty, body.data.count <= 512 * 1024,
+            [path, session, unlock].allSatisfy({ !$0.utf8.contains(0) }) else {
+        throw Failure.arguments
+      }
+      let upload = try symbol("lartheca_upload_chunk", as: UploadChunk.self)
+      let free = try symbol("lartheca_free", as: Free.self)
+      let response = path.withCString { p in
+        session.withCString { s in unlock.withCString { u in
+          body.data.withUnsafeBytes { bytes in
+            upload(handle, p, bytes.bindMemory(to: UInt8.self).baseAddress!,
+                   UInt(body.data.count), s, u)
+          }
+        } }
+      }
+      guard let response else { throw Failure.connection }
+      defer { free(response) }
+      return try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8))
     case "request", "redeem":
       guard let handle, let path = args["path"] as? String,
             let body = args["body"] as? String else { throw Failure.arguments }
@@ -191,11 +244,14 @@ private final class NativeTransport: @unchecked Sendable {
 
   func invoke(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let method = call.method
-    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget"].contains(method) else {
+    perform(method, args: call.arguments as? [String: Any] ?? [:], result: result)
+  }
+
+  func perform(_ method: String, args: [String: Any], result: @escaping FlutterResult) {
+    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget", "uploadChunk", "playbackStart", "playbackStop"].contains(method) else {
       result(FlutterMethodNotImplemented)
       return
     }
-    let args = call.arguments as? [String: Any] ?? [:]
     queue.async {
       let value: Any?
       do {
@@ -249,6 +305,13 @@ class MainFlutterWindow: NSWindow {
   private let transport = NativeTransport()
   private var originalIcon: NSImage?
   private var brandingName = "Lartheca"
+  private var playbackWindowFrame: NSRect?
+  private var playbackWindowLevel: NSWindow.Level?
+  private var playbackWindowMinimum: NSSize?
+  private var playbackWindowZoomEnabled: Bool?
+  private var systemPlaybackOwner: String?
+  private var systemPlaybackChannel: FlutterMethodChannel?
+  private var systemPlaybackTargets: [(MPRemoteCommand, Any)] = []
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -261,10 +324,39 @@ class MainFlutterWindow: NSWindow {
       name: "lartheca/iroh",
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    let systemChannel = FlutterMethodChannel(name: "lartheca/playback-system",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    systemPlaybackChannel = systemChannel
+    systemChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { result(false); return }
+      self.handleSystemPlayback(call, result: result)
+    }
     channel.setMethodCallHandler { [weak self, transport] call, result in
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "openTrailer" {
+        guard let args = call.arguments as? [String: Any],
+              let key = args["key"] as? String, key.utf8.count == 11,
+              key.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+              let url = URL(string: "https://www.youtube.com/watch?v=" + key) else {
+          result(false)
+          return
+        }
+        result(NSWorkspace.shared.open(url))
+      } else if call.method == "setFloatingPlayback" {
+        guard let self, let args = call.arguments as? [String: Any],
+              let enabled = args["enabled"] as? Bool else {
+          result(false)
+          return
+        }
+        result(self.setFloatingPlayback(enabled))
+      } else if call.method == "pickMediaFile" {
+        guard let self else { result(nil); return }
+        self.pickMediaFile(result: result)
+      } else if call.method == "hashMediaFile" {
+        guard let self else { result(nil); return }
+        self.hashMediaFile(call, result: result)
       } else if call.method == "pickAppearanceImage" {
         guard let self else {
           result(FlutterError(code: "WINDOW_UNAVAILABLE", message: "Window unavailable.", details: nil))
@@ -272,12 +364,152 @@ class MainFlutterWindow: NSWindow {
         }
         self.pickAppearanceImage(result: result)
       } else {
+        if ["playbackStop", "disconnect", "clearSession", "forget"].contains(call.method) {
+          self?.clearSystemPlayback()
+        }
         transport.invoke(call, result: result)
       }
     }
 
     originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  // Apple's system media UI controls the active Lartheca player, not a second
+  // AVPlayer or a second media grant. No content titles or URLs are exported.
+  private func handleSystemPlayback(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "toggleFullscreen" {
+      guard playbackWindowFrame == nil else { result(false); return }
+      toggleFullScreen(nil)
+      result(true)
+      return
+    }
+    guard let args = call.arguments as? [String: Any],
+          let owner = args["owner"] as? String, owner.count <= 40,
+          !owner.isEmpty else { result(false); return }
+    switch call.method {
+    case "begin":
+      clearSystemPlayback()
+      systemPlaybackOwner = owner
+      installSystemPlaybackCommands(owner)
+      result(true)
+    case "clear":
+      if systemPlaybackOwner == owner { clearSystemPlayback() }
+      result(nil)
+    case "update":
+      guard systemPlaybackOwner == owner,
+            let pos = args["positionMs"] as? NSNumber,
+            let dur = args["durationMs"] as? NSNumber,
+            let rate = args["rate"] as? NSNumber,
+            let playing = args["playing"] as? Bool,
+            let seekable = args["seekable"] as? Bool,
+            let absoluteSeekable = args["absoluteSeekable"] as? Bool else { result(false); return }
+      let position = pos.doubleValue / 1000
+      let duration = dur.doubleValue / 1000
+      let speed = rate.doubleValue
+      guard position.isFinite, duration.isFinite, speed.isFinite,
+            position >= 0, duration >= 0, speed > 0, speed <= 16 else { result(false); return }
+      var info: [String: Any] = [
+        MPMediaItemPropertyTitle: "Lartheca",
+        MPNowPlayingInfoPropertyElapsedPlaybackTime: duration > 0 ? min(position, duration) : position,
+        MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0.0,
+        MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
+        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue
+      ]
+      if #available(macOS 15.0, *) {
+        info[MPNowPlayingInfoPropertyExcludeFromSuggestions] = true
+      }
+      if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+      let center = MPNowPlayingInfoCenter.default()
+      center.nowPlayingInfo = info
+      center.playbackState = playing ? .playing : .paused
+      let commands = MPRemoteCommandCenter.shared()
+      commands.changePlaybackPositionCommand.isEnabled = absoluteSeekable
+      commands.skipBackwardCommand.isEnabled = seekable
+      commands.skipForwardCommand.isEnabled = seekable
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func installSystemPlaybackCommands(_ owner: String) {
+    let center = MPRemoteCommandCenter.shared()
+    let actions: [(MPRemoteCommand, String)] = [
+      (center.playCommand, "play"), (center.pauseCommand, "pause"),
+      (center.togglePlayPauseCommand, "toggle"),
+      (center.skipBackwardCommand, "back"), (center.skipForwardCommand, "forward"),
+      (center.changePlaybackPositionCommand, "seek")
+    ]
+    center.skipBackwardCommand.preferredIntervals = [10]
+    center.skipForwardCommand.preferredIntervals = [10]
+    for (command, action) in actions {
+      command.isEnabled = action == "play" || action == "pause" || action == "toggle"
+      let target = command.addTarget { [weak self] event in
+        var data: [String: Any] = ["owner": owner, "action": action]
+        if action == "seek" {
+          guard let event = event as? MPChangePlaybackPositionCommandEvent,
+                event.positionTime.isFinite, event.positionTime >= 0 else {
+            return .commandFailed
+          }
+          data["positionMs"] = event.positionTime * 1000
+        }
+        // Remote commands may arrive off the Flutter/AppKit main thread.
+        DispatchQueue.main.async { [weak self] in
+          guard let self, self.systemPlaybackOwner == owner else { return }
+          self.systemPlaybackChannel?.invokeMethod("command", arguments: data)
+        }
+        return .success
+      }
+      systemPlaybackTargets.append((command, target))
+    }
+  }
+
+  private func clearSystemPlayback() {
+    guard systemPlaybackOwner != nil || !systemPlaybackTargets.isEmpty else { return }
+    systemPlaybackOwner = nil
+    for (command, target) in systemPlaybackTargets {
+      command.removeTarget(target)
+      command.isEnabled = false
+    }
+    systemPlaybackTargets.removeAll()
+    let center = MPNowPlayingInfoCenter.default()
+    center.nowPlayingInfo = nil
+    center.playbackState = .stopped
+  }
+
+  // A compact, always-on-top main window uses the existing Flutter texture.
+  // It does not duplicate the player, grant, or video stream.
+  private func setFloatingPlayback(_ enabled: Bool) -> Bool {
+    if enabled {
+      if playbackWindowFrame != nil { return true }
+      guard !styleMask.contains(.fullScreen), let screen = self.screen ?? NSScreen.main else { return false }
+      playbackWindowFrame = frame
+      playbackWindowLevel = level
+      playbackWindowMinimum = minSize
+      playbackWindowZoomEnabled = standardWindowButton(.zoomButton)?.isEnabled
+      standardWindowButton(.zoomButton)?.isEnabled = false
+      let visible = screen.visibleFrame
+      let width = min(CGFloat(480), max(1, visible.width - 24))
+      let height = min(CGFloat(340), max(1, visible.height - 24))
+      minSize = NSSize(width: min(360, width), height: min(260, height))
+      level = .floating
+      setFrame(NSRect(x: visible.maxX - width - 12, y: visible.minY + 12,
+                      width: width, height: height), display: true, animate: true)
+      return true
+    }
+    guard let savedFrame = playbackWindowFrame else { return true }
+    let savedLevel = playbackWindowLevel ?? .normal
+    let savedMinimum = playbackWindowMinimum ?? minSize
+    playbackWindowFrame = nil
+    playbackWindowLevel = nil
+    playbackWindowMinimum = nil
+    if let enabled = playbackWindowZoomEnabled { standardWindowButton(.zoomButton)?.isEnabled = enabled }
+    playbackWindowZoomEnabled = nil
+    level = savedLevel
+    minSize = savedMinimum
+    setFrame(savedFrame, display: true, animate: true)
+    return true
   }
 
   private func applyBranding(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -315,6 +547,53 @@ class MainFlutterWindow: NSWindow {
     ]
     if let icon = NSApp.applicationIconImage { options[.applicationIcon] = icon }
     NSApp.orderFrontStandardAboutPanel(options: options)
+  }
+
+  // Only a user-selected file may be hashed. No path is persisted.
+  private var selectedMediaURL: URL?
+  private let mediaHashQueue = DispatchQueue(label: "org.lartheca.media-hash", qos: .utility)
+
+  private func pickMediaFile(result: @escaping FlutterResult) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.beginSheetModal(for: self) { [weak self] response in
+      guard let self, response == .OK, let url = panel.url else {
+        result(nil)
+        return
+      }
+      self.selectedMediaURL = url
+      result(url.path)
+    }
+  }
+
+  private func hashMediaFile(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String,
+          let url = selectedMediaURL, url.path == path else {
+      result(FlutterError(code: "INVALID_ARGUMENT", message: "Select a media file first.", details: nil))
+      return
+    }
+    mediaHashQueue.async {
+      do {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        var size: UInt64 = 0
+        while let chunk = try handle.read(upToCount: 512 * 1024), !chunk.isEmpty {
+          size += UInt64(chunk.count)
+          guard size <= 100 * 1024 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+          hash.update(data: chunk)
+        }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        DispatchQueue.main.async { result(digest) }
+      } catch {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "MEDIA_READ", message: "Unable to read the selected media file.", details: nil))
+        }
+      }
+    }
   }
 
   private func pickAppearanceImage(result: @escaping FlutterResult) {

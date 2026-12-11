@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 mod ffi;
+mod playback;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -116,7 +117,43 @@ impl Client {
         session: &str,
         unlock: &str,
     ) -> anyhow::Result<ApiResponse> {
-        let body_limit = if method == "POST" && path == "/api/v1/appearance/assets" {
+        self.request_bytes(method, path, body.as_bytes(), session, unlock, false).await
+    }
+
+    /// Binary uploads are limited to the media chunk endpoint. All other
+    /// requests continue through the existing JSON control plane.
+    pub async fn upload_chunk(
+        &self,
+        path: &str,
+        body: &[u8],
+        session: &str,
+        unlock: &str,
+    ) -> anyhow::Result<ApiResponse> {
+        self.request_bytes("PUT", path, body, session, unlock, true).await
+    }
+
+    async fn request_bytes(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        session: &str,
+        unlock: &str,
+        binary: bool,
+    ) -> anyhow::Result<ApiResponse> {
+        if binary {
+            let tail = path.strip_prefix("/api/v1/admin/uploads/").context("invalid upload path")?;
+            let (id, offset) = tail.split_once("/chunks?offset=").context("invalid upload path")?;
+            if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                || offset.is_empty() || !offset.bytes().all(|b| b.is_ascii_digit())
+                || offset.parse::<u64>().is_err() || body.is_empty()
+                || session.is_empty() || unlock.is_empty() {
+                bail!("invalid upload chunk");
+            }
+        }
+        let body_limit = if binary {
+            512 * 1024
+        } else if method == "POST" && path == "/api/v1/appearance/assets" {
             700_000
         } else {
             8192
@@ -134,10 +171,24 @@ impl Client {
         {
             bail!("invalid API request");
         }
-        tokio::time::timeout(Duration::from_secs(30), async {
+        let content_type = if binary { "application/octet-stream" } else { "application/json" };
+        // Completion re-hashes the full file on the server; allow a longer
+        // bounded request while leaving normal control-plane timeouts unchanged.
+        let timeout = if method == "POST" && path.starts_with("/api/v1/admin/uploads/")
+            && path.ends_with("/complete") {
+            600
+        } else if method == "POST" && path.starts_with("/api/v1/media/") && path.ends_with("/playback") {
+            55
+        } else if method == "POST" && path.starts_with("/api/v1/admin/libraries/")
+            && path.ends_with("/scan") {
+            150
+        } else {
+            30
+        };
+        tokio::time::timeout(Duration::from_secs(timeout), async {
             let conn = self.endpoint.connect(self.address.clone(), b"lartheca/1").await?;
             let (mut send, mut recv) = conn.open_bi().await?;
-            let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", body.len());
+            let mut head = format!("{method} {path} HTTP/1.1\r\nHost: lartheca\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n", body.len());
             if !session.is_empty() {
                 head += &format!("Authorization: Bearer {session}\r\n");
             }
@@ -146,7 +197,7 @@ impl Client {
             }
             head += "\r\n";
             send.write_all(head.as_bytes()).await?;
-            send.write_all(body.as_bytes()).await?;
+            send.write_all(body).await?;
             send.finish()?;
             let response = recv.read_to_end(1024 * 1024).await?;
             parse_response(&response)

@@ -14,12 +14,14 @@ class ThemeStudio extends StatefulWidget {
     required this.transport,
     required this.session,
     required this.unlock,
+    required this.onPublished,
   });
 
   final ServerAppearance initial;
   final NativeTransport transport;
   final String session;
   final String unlock;
+  final ValueChanged<ServerAppearance> onPublished;
 
   @override
   State<ThemeStudio> createState() => _ThemeStudioState();
@@ -30,7 +32,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
   final _form = GlobalKey<FormState>();
   int _generation = 0;
   int _section = 0;
-  static const _sections = ['Presets', 'Identity', 'Typography & profiles', 'Visual style', 'Colors', 'Navigation', 'Streaming home'];
+  static const _sections = ['Presets', 'Identity', 'Typography & profiles', 'Colors', 'Navigation', 'Streaming home'];
   bool _publishing = false;
   bool _uploading = false;
   bool get _blocked => _publishing || _uploading;
@@ -103,7 +105,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
   String? _message;
 
   static const _palettes = {
-    'Cinema': ['#E50914', '#101010', '#252525', '#FFFFFF'],
+    'Crimson': ['#E50914', '#101010', '#252525', '#FFFFFF'],
     'Midnight': ['#AD83FF', '#100D1C', '#302346', '#FFFFFF'],
     'Ocean': ['#45A5FF', '#08192B', '#193B56', '#FFFFFF'],
     'Forest': ['#51D9A2', '#0B1C17', '#204437', '#FFFFFF'],
@@ -154,7 +156,12 @@ class _ThemeStudioState extends State<ThemeStudio> {
       if (!mounted) return;
       final published = ServerAppearance.parse(result['body']);
       if (result['status'] == 200 && published != null) {
-        Navigator.of(context).pop(published);
+        setState(() {
+          _draft = Map.of(published.values);
+          _generation++;
+          _message = 'Appearance saved.';
+        });
+        widget.onPublished(published);
         return;
       }
       setState(() => _message = switch (result['status']) {
@@ -435,17 +442,13 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('motion', 'Animation intensity', ['none', 'subtle', 'full'], 'subtle'),
         ])),
         Offstage(offstage: _section != 3, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Visual style', style: Theme.of(context).textTheme.titleLarge),
-        _choice('visual_style', 'Interface style', ServerAppearance.visualStyles, 'cinema'),
-        ])),
-        Offstage(offstage: _section != 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Colors', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         for (final key in ['primary', 'secondary', 'accent', 'background', 'surface', 'text'])
           _colorField(key),
         _choice('theme_mode', 'Theme mode', ['dark', 'light', 'system'], 'dark'),
         ])),
-        Offstage(offstage: _section != 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Offstage(offstage: _section != 4, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Navigation and buttons', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         _choice('navigation', 'Desktop navigation', ['adaptive', 'top', 'left', 'bottom'], 'adaptive'),
@@ -453,7 +456,7 @@ class _ThemeStudioState extends State<ThemeStudio> {
         _choice('button_shape', 'Button shape', ['square', 'rounded', 'pill'], 'rounded'),
         _choice('button_size', 'Button size', ['compact', 'normal', 'large'], 'normal'),
         ])),
-        Offstage(offstage: _section != 6, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Offstage(offstage: _section != 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Text('Streaming home', style: Theme.of(context).textTheme.titleLarge),
         SwitchListTile(
           title: const Text('Show hero banner'),
@@ -471,71 +474,42 @@ class _ThemeStudioState extends State<ThemeStudio> {
     ),
   );
 
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_blocked,
-    child: Scaffold(
-      appBar: AppBar(title: const Text('Theme Studio')),
-      body: LayoutBuilder(builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 1000;
-        final menu = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (var i = 0; i < _sections.length; i++)
-            ListTile(
-              selected: _section == i,
-              leading: Icon([Icons.auto_awesome, Icons.image_outlined, Icons.text_fields,
-                Icons.layers_outlined, Icons.palette_outlined, Icons.dashboard_outlined,
-                Icons.play_circle_outline][i]),
-              title: Text(_sections[i]),
-              onTap: _blocked ? null : () => setState(() => _section = i),
-            ),
-        ]);
-        final editor = SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Center(child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (!wide) ...[
-                DropdownButton<int>(
-                  isExpanded: true, value: _section,
-                  items: [for (var i = 0; i < _sections.length; i++)
-                    DropdownMenuItem(value: i, child: Text(_sections[i]))],
-                  onChanged: _blocked ? null : (i) { if (i != null) setState(() => _section = i); },
-                ),
-                const SizedBox(height: 16),
-                _preview(),
-                const SizedBox(height: 24),
-              ],
-              _editor(),
-            ]),
-          )),
-        );
-        if (!wide) return editor;
+  Widget _embedded(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (var i = 0; i < _sections.length; i++)
+          ChoiceChip(
+            label: Text(_sections[i]),
+            selected: _section == i,
+            onSelected: _blocked ? null : (_) => setState(() => _section = i),
+          ),
+      ]),
+      const SizedBox(height: 24),
+      LayoutBuilder(builder: (context, constraints) {
+        if (constraints.maxWidth < 840) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _editor(),
+            const SizedBox(height: 24),
+            _preview(),
+          ]);
+        }
         return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 220, child: SingleChildScrollView(child: menu)),
-          const VerticalDivider(width: 1),
-          Expanded(child: editor),
-          const VerticalDivider(width: 1),
-          SizedBox(width: 330, child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Live preview', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 16),
-              _preview(),
-            ]),
-          )),
+          Expanded(child: _editor()),
+          const SizedBox(width: 24),
+          SizedBox(width: 300, child: _preview()),
         ]);
       }),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
-            OutlinedButton(onPressed: _blocked ? null : _reset, child: const Text('Reset draft')),
-            OutlinedButton(onPressed: _blocked ? null : () => Navigator.of(context).pop(), child: const Text('Cancel')),
-            FilledButton(onPressed: _blocked ? null : _publish,
-              child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
-          ]),
-        ),
-      ),
-    ),
+      const SizedBox(height: 24),
+      Wrap(alignment: WrapAlignment.end, spacing: 12, runSpacing: 8, children: [
+        OutlinedButton(onPressed: _blocked ? null : _reset,
+          child: const Text('Reset draft')),
+        FilledButton(onPressed: _blocked ? null : _publish,
+          child: Text(_publishing ? 'Publishing…' : 'Publish to server')),
+      ]),
+    ],
   );
+
+  @override
+  Widget build(BuildContext context) => _embedded(context);
 }

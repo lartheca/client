@@ -73,59 +73,16 @@ class ServerAppearance {
   );
 
   String get name => string('name', 'Lartheca');
-  static const visualStyles = [
-    'cinema', 'liquid_glass', 'glassmorphism', 'neumorphism', 'flat',
-    'material', 'brutalist', 'minimal', 'retro', 'editorial',
-    'cyberpunk', 'skeuomorphic',
-  ];
+  // One visual language: Flat Design 2.0 with restrained translucent
+  // surfaces. Legacy visual_style values remain in the wire map for
+  // compatibility with existing servers, but never affect rendering.
+  double get panelRadius => 12;
 
-  String get visualStyle {
-    final style = string('visual_style', 'cinema');
-    return visualStyles.contains(style) ? style : 'cinema';
-  }
-
-  double get panelRadius => switch (visualStyle) {
-    'brutalist' || 'editorial' => 0,
-    'flat' || 'minimal' || 'cyberpunk' => 4,
-    'liquid_glass' || 'material' => 28,
-    'neumorphism' => 22,
-    'retro' || 'skeuomorphic' => 10,
-    _ => 10,
-  };
-
-  BoxDecoration panelDecoration(ColorScheme colors) {
-    final surface = colors.surface;
-    final primary = colors.primary;
-    final light = colors.brightness == Brightness.light;
-    final glass = visualStyle == 'liquid_glass' || visualStyle == 'glassmorphism';
-    final relief = visualStyle == 'neumorphism' || visualStyle == 'skeuomorphic';
-    final strong = visualStyle == 'brutalist' || visualStyle == 'cyberpunk';
-    return BoxDecoration(
-      color: glass ? surface.withValues(alpha: 0.72) : surface,
-      borderRadius: BorderRadius.circular(panelRadius),
-      border: Border.all(
-        color: strong ? primary : colors.outlineVariant.withValues(alpha: glass ? 0.8 : 0.45),
-        width: strong ? 2 : 1,
-      ),
-      gradient: glass || visualStyle == 'skeuomorphic' ? LinearGradient(
-        begin: Alignment.topLeft, end: Alignment.bottomRight,
-        colors: [
-          Color.alphaBlend(Colors.white.withValues(alpha: glass ? 0.16 : 0.09), surface),
-          Color.alphaBlend(primary.withValues(alpha: glass ? 0.12 : 0.04), surface),
-        ],
-      ) : null,
-      boxShadow: relief ? [
-        BoxShadow(color: Colors.black.withValues(alpha: light ? 0.18 : 0.45),
-          offset: const Offset(5, 5), blurRadius: 12),
-        BoxShadow(color: Colors.white.withValues(alpha: light ? 0.8 : 0.09),
-          offset: const Offset(-5, -5), blurRadius: 12),
-      ] : visualStyle == 'cyberpunk' ? [
-        BoxShadow(color: primary.withValues(alpha: 0.25), blurRadius: 10),
-      ] : visualStyle == 'brutalist' ? [
-        BoxShadow(color: colors.onSurface, offset: const Offset(3, 3)),
-      ] : null,
-    );
-  }
+  BoxDecoration panelDecoration(ColorScheme colors) => BoxDecoration(
+    color: colors.surface.withValues(alpha: .94),
+    borderRadius: BorderRadius.circular(panelRadius),
+    border: Border.all(color: colors.outlineVariant.withValues(alpha: .55)),
+  );
 
   double get radius => switch (string('button_shape', 'rounded')) {
     'square' => 0, 'pill' => 32, _ => panelRadius.clamp(4, 24).toDouble(),
@@ -212,13 +169,20 @@ class ServerAppearance {
       fontFamily: family,
       colorScheme: scheme, scaffoldBackgroundColor: background,
       useMaterial3: true,
-      appBarTheme: AppBarTheme(backgroundColor: background, foregroundColor: readable(background, text)),
+      appBarTheme: AppBarTheme(
+        backgroundColor: Color.alphaBlend(surface.withValues(alpha: .55), background),
+        foregroundColor: readable(Color.alphaBlend(surface.withValues(alpha: .55), background), text),
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+      ),
       filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(shape: shape, padding: padding)),
       outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(shape: shape, padding: padding)),
       chipTheme: ChipThemeData(shape: shape),
       cardTheme: CardThemeData(
         elevation: 0,
         color: surface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(panelRadius)),
       ),
     );

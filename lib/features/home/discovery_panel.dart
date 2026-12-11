@@ -1,11 +1,40 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
+import 'media_playback.dart';
+import 'playback_screen.dart';
+import 'media_probe.dart';
+import 'tmdb_metadata.dart';
+
+// A single full-page cinema destination for discovery and the local catalogue.
+Future<void> openCinemaDetails(BuildContext context, {
+  required NativeTransport transport, required String session,
+  required String unlock, required String language,
+  required Map<Object?, Object?> item,
+}) {
+  final theme = Theme.of(context);
+  return Navigator.of(context, rootNavigator: true).push<void>(MaterialPageRoute<void>(
+  builder: (_) => Theme(data: theme, child: DiscoveryPanel(transport: transport, session: session,
+    unlock: unlock, kind: item['kind'] == 'series' ? 'series' : 'movie',
+    language: language, detailItem: item)),
+  ));
+}
+
+Map<Object?, Object?> localCinemaItem(Map<String, Object?> item) {
+  final metadata = associatedTMDB(item);
+  return <Object?, Object?>{
+    'kind': item['kind'], 'local_id': item['id'],
+    'title': catalogueTitle(item), 'overview': metadata?['overview'] ?? item['overview'],
+    'date': metadata?['date'], 'poster_id': metadata?['poster_id'],
+    if (metadata != null) 'tmdb_id': metadata['id'],
+  };
+}
 
 class DiscoveryPanel extends StatefulWidget {
   const DiscoveryPanel({
@@ -17,7 +46,14 @@ class DiscoveryPanel extends StatefulWidget {
     required this.language,
     this.scrollController,
     this.showHero = false,
+    this.heroHeight = 'medium',
     this.searchController,
+    this.sectionTitle,
+    this.groupedSearch = false,
+    this.homeShelf = false,
+    this.onViewAll,
+    this.detailItem,
+    this.afterHero,
   });
 
   final NativeTransport transport;
@@ -27,7 +63,14 @@ class DiscoveryPanel extends StatefulWidget {
   final String language;
   final ScrollController? scrollController;
   final bool showHero;
+  final String heroHeight;
   final TextEditingController? searchController;
+  final String? sectionTitle;
+  final bool groupedSearch;
+  final bool homeShelf;
+  final VoidCallback? onViewAll;
+  final Map<Object?, Object?>? detailItem;
+  final Widget? afterHero;
 
   @override
   State<DiscoveryPanel> createState() => _DiscoveryPanelState();
@@ -48,11 +91,26 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   int _totalPages = 1;
   int _featuredIndex = 0;
   bool _browseAll = false;
-  bool get _shelfMode => widget.showHero && !_browseAll && _query.isEmpty;
+  Future<Map<Object?, Object?>>? _cinemaDetails;
+  Future<Map<String, Object?>?>? _cinemaLocal;
+  bool _cinemaBusy = false;
+  String? _cinemaError;
+  String? _acquisitionMessage;
+  bool _acquisitionBusy = false;
+  bool _acquisitionSubmitted = false;
+  bool get _shelfMode => !_browseAll && (
+    ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
+    (widget.groupedSearch && _query.isNotEmpty));
 
   @override
   void initState() {
     super.initState();
+    if (widget.detailItem != null) {
+      final item = widget.detailItem!;
+      _cinemaDetails = item['tmdb_id'] is int ? _fetchDetails(item) : Future.value(<Object?, Object?>{});
+      _cinemaLocal = _resolveLocalMovie(item);
+      return;
+    }
     widget.scrollController?.addListener(_maybeLoadMore);
     _search.addListener(_searchChanged);
     _query = _search.text.trim();
@@ -61,10 +119,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   @override
   void dispose() {
-    widget.scrollController?.removeListener(_maybeLoadMore);
-    _debounce?.cancel();
-    _search.removeListener(_searchChanged);
-    if (widget.searchController == null) _search.dispose();
+    if (widget.detailItem == null) {
+      widget.scrollController?.removeListener(_maybeLoadMore);
+      _debounce?.cancel();
+      _search.removeListener(_searchChanged);
+      if (widget.searchController == null) _search.dispose();
+    }
     super.dispose();
   }
 
@@ -135,16 +195,16 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               ? data['total_pages'] as int : 1;
         } else {
           _error = switch (response['status']) {
-            401 => 'Your session expired. Sign in again.',
-            403 => 'Discovery is unavailable for this profile or the profile unlock expired.',
-            429 => 'Too many requests. Please retry.',
-            503 => 'TMDB unavailable. Ask your administrator to check the provider.',
+            401 => _label('Your session expired. Sign in again.', 'Votre session a expiré. Reconnectez-vous.'),
+            403 => _label('Discovery is unavailable for this profile or the profile unlock expired.', 'La découverte est indisponible pour ce profil ou le déverrouillage a expiré.'),
+            429 => _label('Too many requests. Please retry.', 'Trop de requêtes. Veuillez réessayer.'),
+            503 => _label('Discovery provider unavailable. Contact your administrator.', 'Le service de découverte est indisponible. Contactez votre administrateur.'),
             _ => 'Discovery failed (HTTP ${response['status'] ?? 'unavailable'}).',
           };
         }
       });
     } catch (_) {
-      if (mounted && generation == _generation) setState(() => _error = 'Unable to reach the server.');
+      if (mounted && generation == _generation) setState(() => _error = _label('Unable to reach the server.', 'Impossible de joindre le serveur.'));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -155,6 +215,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       }
     }
   }
+
+  String _label(String en, String fr) => widget.language == 'fr' ? fr : en;
 
   String _metadata(Map<Object?, Object?> item) {
     final date = DateTime.tryParse(item['date']?.toString() ?? '');
@@ -241,71 +303,87 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final count = _items.length.clamp(1, 5).toInt();
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final inset = wide ? MediaDesign.space7 : MediaDesign.space5;
+      final minHeight = MediaDesign.homeHero(
+        constraints.maxWidth, MediaQuery.sizeOf(context).height, size: widget.heroHeight);
       return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: SizedBox(
-          height: MediaDesign.homeHero(constraints.maxWidth, MediaQuery.sizeOf(context).height),
-          child: Stack(fit: StackFit.expand, children: [
-            _art(item['backdrop_id'], backdrop: true),
-            const DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
-                colors: [Colors.black, Color(0xB3000000), Color(0x00000000)],
-                stops: [0, .35, 1]),
-            )),
-            const DecoratedBox(decoration: BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                colors: [Color(0xCC000000), Colors.transparent],
-                stops: [0, .65]),
-            )),
-            Positioned(left: 30, right: 30, bottom: 30,
-              child: Align(alignment: Alignment.centerLeft, child: SizedBox(
-                width: wide ? constraints.maxWidth * .46 : constraints.maxWidth - 60,
-                child: Column(mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    const Text('FEATURED', style: TextStyle(color: Colors.white70,
+        borderRadius: MediaDesign.panelCorners(theme),
+        child: Stack(children: [
+          Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
+          const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Colors.black, Color(0xB3000000), Color(0x00000000)],
+              stops: [0, .35, 1]),
+          ))),
+          const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.bottomCenter,
+              end: Alignment.topCenter,
+              colors: [Color(0xCC000000), Colors.transparent],
+              stops: [0, .65]),
+          ))),
+          Container(
+            width: double.infinity,
+            constraints: BoxConstraints(minHeight: minHeight),
+            alignment: Alignment.bottomLeft,
+            padding: EdgeInsets.fromLTRB(inset, count > 1 ? 60 : inset,
+              inset, count > 1 ? 38 : inset),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide
+                ? constraints.maxWidth * .50 : double.infinity),
+              child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_label('FEATURED', 'À LA UNE'),
+                    style: const TextStyle(color: Colors.white70,
                       letterSpacing: 2, fontSize: 11, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 10),
-                    Text(item['title']?.toString() ?? '', maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.headlineSmall
-                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 8),
-                    Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
-                    const SizedBox(height: 12),
-                    Text(item['overview']?.toString() ?? '', maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, height: 1.4)),
-                    const SizedBox(height: 8),
-                    FilledButton.icon(onPressed: () => _details(item),
-                      icon: const Icon(Icons.info_outline),
-                      label: const Text('View details')),
-                  ]),
-              ))),
-            if (count > 1) Positioned(right: 12, top: 12, child: Row(children: [
-              IconButton(tooltip: 'Previous featured title',
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(item['title']?.toString() ?? '', maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.headlineSmall
+                      ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(_metadata(item), style: const TextStyle(color: Colors.white70)),
+                  const SizedBox(height: MediaDesign.space3),
+                  Text(item['overview']?.toString() ?? '', maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, height: 1.4)),
+                  const SizedBox(height: MediaDesign.space3),
+                  FilledButton.icon(onPressed: () => _details(item),
+                    icon: const Icon(Icons.info_outline),
+                    label: Text(_label('View details', 'Plus d’informations'))),
+                ]),
+            ),
+          ),
+          if (count > 1) Positioned(right: MediaDesign.space3, top: MediaDesign.space3,
+            child: Row(children: [
+              IconButton(tooltip: _label('Previous featured title', 'Contenu précédent'),
                 color: Colors.white, onPressed: () => setState(() {
                   _featuredIndex = (_featuredIndex + count - 1) % count;
                 }), icon: const Icon(Icons.chevron_left)),
-              IconButton(tooltip: 'Next featured title',
+              IconButton(tooltip: _label('Next featured title', 'Contenu suivant'),
                 color: Colors.white, onPressed: () => setState(() {
                   _featuredIndex = (_featuredIndex + 1) % count;
                 }), icon: const Icon(Icons.chevron_right)),
             ])),
-            Positioned(bottom: 14, left: 0, right: 0,
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                for (var index = 0; index < count; index++)
-                  Padding(padding: const EdgeInsets.all(4), child: InkWell(
-                    onTap: () => setState(() => _featuredIndex = index),
-                    child: Container(width: index == _featuredIndex ? 18 : 6,
-                      height: 6, decoration: BoxDecoration(
-                        color: index == _featuredIndex ? Colors.white : Colors.white38,
-                        borderRadius: BorderRadius.circular(4))),
-                  )),
-              ])),
-          ]),
-        ),
+          if (count > 1) Positioned(bottom: MediaDesign.space2, left: 0, right: 0,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var index = 0; index < count; index++)
+                Semantics(
+                  selected: index == _featuredIndex,
+                  label: '${_label('Featured title', 'Contenu à la une')} ${index + 1}',
+                  child: InkWell(
+                      onTap: () => setState(() => _featuredIndex = index),
+                      child: SizedBox(width: 32, height: 28,
+                        child: Center(child: Container(
+                          width: index == _featuredIndex ? 18 : 6,
+                          height: 6, decoration: BoxDecoration(
+                            color: index == _featuredIndex ? Colors.white : Colors.white38,
+                            borderRadius: BorderRadius.circular(4)),
+                        ))),
+                  ),
+                ),
+            ])),
+        ]),
       );
     });
   }
@@ -313,13 +391,13 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Widget _poster(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
     return InkWell(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: MediaDesign.panelCorners(theme),
       onTap: () => _details(item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: MediaDesign.panelCorners(theme),
             child: Stack(fit: StackFit.expand, children: [
               _art(item['poster_id']),
               if (item['rating'] is num && (item['rating'] as num) > 0)
@@ -393,7 +471,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final theme = Theme.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 32),
-      Text('Cast', style: theme.textTheme.headlineSmall),
+      Text(_label('Cast', 'Distribution'), style: theme.textTheme.headlineSmall),
       const SizedBox(height: 16),
       SizedBox(height: 208, child: ListView.separated(
         scrollDirection: Axis.horizontal,
@@ -404,7 +482,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           return SizedBox(width: 112, child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(borderRadius: BorderRadius.circular(12),
+              ClipRRect(borderRadius: MediaDesign.panelCorners(theme),
                 child: SizedBox(width: 112, height: 142,
                   child: _art(person['portrait_id']))),
               const SizedBox(height: 8),
@@ -428,14 +506,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         .map((p) => _detailText(p['name'])).where((v) => v.isNotEmpty).join(', ');
     final runtime = data['runtime'];
     final rows = <(String, String)>[
-      ('Original title', _detailText(data['original_title'])),
-      ('Release date', DateTime.tryParse(_detailText(item['date'])) == null ? '' :
+      (_label('Original title', 'Titre original'), _detailText(data['original_title'])),
+      (_label('Release date', 'Date de sortie'), DateTime.tryParse(_detailText(item['date'])) == null ? '' :
         _formatDate(DateTime.parse(_detailText(item['date'])), widget.language)),
-      ('Director', directors),
-      ('Genres', genres is List ? genres.whereType<String>().join(' · ') : ''),
-      ('Duration', runtime is int && runtime > 0 ? _duration(runtime) : ''),
-      ('Production', studios is List ? studios.whereType<String>().join(' · ') : ''),
-      ('Collection', _detailText(data['collection'])),
+      (_label('Director', 'Réalisation'), directors),
+      (_label('Genres', 'Genres'), genres is List ? genres.whereType<String>().join(' · ') : ''),
+      (_label('Duration', 'Durée'), runtime is int && runtime > 0 ? _duration(runtime) : ''),
+      (_label('Production', 'Production'), studios is List ? studios.whereType<String>().join(' · ') : ''),
+      (_label('Collection', 'Collection'), _detailText(data['collection'])),
     ];
     return LayoutBuilder(builder: (context, constraints) {
       final information = Wrap(spacing: 32, runSpacing: 22, children: [
@@ -450,7 +528,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       ]);
       if (constraints.maxWidth < 500) return information;
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ClipRRect(borderRadius: BorderRadius.circular(10),
+        ClipRRect(borderRadius: MediaDesign.panelCorners(theme),
           child: SizedBox(width: 132, height: 198, child: _art(item['poster_id']))),
         const SizedBox(width: 28),
         Expanded(child: information),
@@ -460,7 +538,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   Widget _crewDetails(Map<Object?, Object?> data) {
     final crew = _detailRows(data['crew']);
-    if (crew.isEmpty) return const Text('No crew information available.');
+    if (crew.isEmpty) return Text(_label('No crew information available.', 'Aucune information sur l’équipe technique.'));
     final theme = Theme.of(context);
     return Wrap(spacing: 24, runSpacing: 18, children: [
       for (final person in crew)
@@ -476,78 +554,341 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     ]);
   }
 
-  void _details(Map<Object?, Object?> item) {
+  Future<void> _details(Map<Object?, Object?> item) => openCinemaDetails(context,
+    transport: widget.transport, session: widget.session, unlock: widget.unlock,
+    language: widget.language, item: item);
+
+  int _detailTab = 0;
+
+  Future<Map<String, Object?>?> _resolveLocalMovie(Map<Object?, Object?> item) async {
+    if (item['kind'] != 'movie' && item['kind'] != 'episode') return null;
+    final id = item['local_id'];
+    final tmdb = item['tmdb_id'];
+    if (id is! String && (tmdb is! int || tmdb <= 0)) return null;
+    final path = id is String ? '/api/v1/media/'+Uri.encodeComponent(id)
+      : '/api/v1/catalog/tmdb/movie/'+tmdb.toString();
+    try {
+      final result = await widget.transport.request('GET', path,
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (result['status'] != 200 || body is! Map ||
+          body['id'] is! String || body['kind'] != item['kind'] ||
+          body['available'] != true || body['can_play'] != true ||
+          (id is String && body['id'] != id)) return null;
+      final local = Map<String, Object?>.from(body);
+      if (tmdb is int && associatedTMDB(local)?['id'] != tmdb) return null;
+      final progress = await widget.transport.request('GET',
+        '/api/v1/media/'+Uri.encodeComponent(local['id'] as String)+'/progress',
+        session: widget.session, unlock: widget.unlock);
+      final data = progress['body'];
+      if (progress['status'] == 200 && data is Map &&
+          data['position'] is int && (data['position'] as int) > 0 &&
+          data['completed'] == false) {
+        local['resume_ms'] = data['position'];
+      }
+      return local;
+    } catch (_) { return null; }
+  }
+
+  Future<void> _playCinema(Map<String, Object?> local, {int startMs = 0}) async {
+    if (_cinemaBusy || !Platform.isMacOS) return;
+    setState(() { _cinemaBusy = true; _cinemaError = null; });
+    try {
+      final result = await presentMediaPlayback(context: context, transport: widget.transport,
+        itemId: local['id'] as String, options: playbackOptions('direct_play'),
+        session: widget.session, unlock: widget.unlock, title: catalogueTitle(local),
+        language: widget.language, startMs: startMs);
+      if (!mounted) return;
+      if (result['status'] != 200) {
+        setState(() => _cinemaError = _label('Original playback unavailable. Check playback settings or access rights.',
+          'Lecture originale indisponible. Vérifiez les réglages de lecture ou les droits d’accès.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Unable to open player.', 'Impossible d’ouvrir le lecteur.'));
+    } finally {
+      if (mounted) setState(() {
+        _cinemaBusy = false;
+        _cinemaLocal = _resolveLocalMovie(widget.detailItem!);
+      });
+    }
+  }
+
+  Future<void> _cinemaSettings(Map<String, Object?> local) async {
+    if (_cinemaBusy) return;
+    setState(() => _cinemaBusy = true);
+    var playing = false;
+    try {
+      await showDialog<void>(context: context, barrierDismissible: false,
+        builder: (context) => StatefulBuilder(builder: (context, update) => PopScope(
+          canPop: !playing, child: AlertDialog(
+            title: Text(_label('Playback settings', 'Réglages de lecture')),
+            content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
+              mainAxisSize: MainAxisSize.min, children: [
+                MediaPlayback(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, itemId: local['id'] as String, title: catalogueTitle(local),
+                  language: widget.language, allowed: true,
+                  onBusyChanged: (value) => update(() => playing = value)),
+                MediaProbe(transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, itemId: local['id'] as String, language: widget.language),
+              ],
+            ))),
+            actions: [TextButton(onPressed: playing ? null : () => Navigator.pop(context),
+              child: Text(_label('Close', 'Fermer')))],
+          ))));
+    } finally {
+      if (mounted) setState(() {
+        _cinemaBusy = false;
+        _cinemaLocal = _resolveLocalMovie(widget.detailItem!);
+      });
+    }
+  }
+
+  Future<void> _requestAcquisition(Map<Object?, Object?> item) async {
+    if (_acquisitionBusy || _acquisitionSubmitted) return;
+    final id = item['tmdb_id'];
+    final kind = item['kind'] ?? widget.kind;
+    if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(_label('Request content', 'Demander le contenu')),
+      content: Text(_label(
+        'Send this title to your configured acquisition service and start a search from authorized sources? Only continue if you have the right to obtain this content.',
+        'Envoyer ce titre au service d’acquisition configuré et lancer une recherche auprès de sources autorisées ? Continuez uniquement si vous avez le droit d’obtenir ce contenu.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_label('Cancel', 'Annuler'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(_label('Confirm request', 'Confirmer la demande'))),
+      ],
+    ));
+    if (confirmed != true || !mounted || _acquisitionBusy) return;
+    setState(() { _acquisitionBusy = true; _cinemaError = null; });
+    try {
+      final result = await widget.transport.request('POST',
+        '/api/v1/acquisition/'+kind.toString()+'/'+id.toString(),
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'authorized': true}));
+      if (!mounted) return;
+      final data = result['body'];
+      final status = result['status'];
+      if ((status == 200 || status == 201) && data is Map) {
+        final message = switch (data['status']) {
+          'submitted' => _label('Request accepted by the acquisition service. Download completion is not yet confirmed.',
+            'Demande acceptée par le service d’acquisition. Le téléchargement n’est pas encore confirmé.'),
+          'already_managed' => _label('This title is already managed by the acquisition service.',
+            'Ce titre est déjà géré par le service d’acquisition.'),
+          'already_available' => _label('This title is already available in your library.',
+            'Ce titre est déjà disponible dans votre bibliothèque.'),
+          _ => null,
+        };
+        setState(() {
+          _acquisitionMessage = message;
+          _acquisitionSubmitted = message != null;
+          if (message == null) _cinemaError = _label('Unconfirmed request result.', 'Résultat de la demande non confirmé.');
+          if (data['status'] == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
+        });
+      } else {
+        setState(() => _cinemaError = _label(
+          'Request not confirmed. Check the service and its existing titles before retrying.',
+          'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
+    } finally {
+      if (mounted) setState(() => _acquisitionBusy = false);
+    }
+  }
+
+  Future<void> _refreshAcquisition(Map<Object?, Object?> item) async {
+    if (_acquisitionBusy) return;
+    final id = item['tmdb_id'];
+    final kind = item['kind'] ?? widget.kind;
+    if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
+    setState(() { _acquisitionBusy = true; _cinemaError = null; });
+    try {
+      final result = await widget.transport.request('GET',
+        '/api/v1/acquisition/'+kind.toString()+'/'+id.toString(),
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      if (result['status'] != 200 || data is! Map) {
+        setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
+        return;
+      }
+      final status = data['status'];
+      final message = switch (status) {
+        'not_managed' => _label('No request registered in the service.', 'Aucune demande enregistrée dans le service.'),
+        'already_managed' => _label('Managed by the acquisition service. File availability is not confirmed.', 'Titre géré par le service d’acquisition. Fichier non confirmé.'),
+        'file_present' => _label('The service reports media files. Index the library to make them accessible.', 'Le service signale des fichiers. Analysez la bibliothèque pour y accéder.'),
+        'already_available' => _label('Available in your library.', 'Disponible dans votre bibliothèque.'),
+        _ => _label('Unknown acquisition status.', 'État d’acquisition inconnu.'),
+      };
+      setState(() {
+        _acquisitionMessage = message;
+        if (const ['already_managed', 'file_present', 'already_available'].contains(status)) {
+          _acquisitionSubmitted = true;
+        } else if (status == 'not_managed') {
+          _acquisitionSubmitted = false;
+        }
+        if (status == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
+      });
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
+    } finally {
+      if (mounted) setState(() => _acquisitionBusy = false);
+    }
+  }
+
+  Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
+    future: _cinemaLocal, builder: (context, snapshot) {
+      final local = snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
+      final canPlay = local != null && Platform.isMacOS && !_cinemaBusy;
+      final resume = local?['resume_ms'];
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
+          MediaAction(label: _label('Watch', 'Regarder'), icon: Icons.play_arrow, primary: true,
+            state: canPlay ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: canPlay ? () => _playCinema(local!) : null),
+          MediaAction(label: _label('Resume', 'Reprendre'), icon: Icons.play_circle_outline,
+            state: canPlay && resume is int ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: canPlay && resume is int ? () => _playCinema(local!, startMs: resume) : null),
+          if (local != null) OutlinedButton.icon(
+            onPressed: canPlay ? () => _cinemaSettings(local!) : null,
+            icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
+          MediaAction(label: _label('Trailer', 'Bande-annonce'), icon: Icons.movie_outlined,
+            state: Platform.isMacOS && details['trailer_key'] is String &&
+              RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(details['trailer_key'] as String)
+              ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: () async {
+              try {
+                if (await widget.transport.openTrailer(details['trailer_key'] as String)) return;
+              } catch (_) {}
+              if (mounted) setState(() => _cinemaError = _label('Unable to open trailer.', 'Impossible d’ouvrir la bande-annonce.'));
+            }),
+          MediaAction(label: _label('Request title', 'Demander le contenu'), icon: Icons.playlist_add,
+            state: snapshot.connectionState == ConnectionState.done && local == null &&
+              details['can_request'] == true && !_acquisitionBusy && !_acquisitionSubmitted
+                ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: () => _requestAcquisition(item)),
+          if (local == null && details['can_request'] == true) OutlinedButton.icon(
+            onPressed: _acquisitionBusy ? null : () => _refreshAcquisition(item),
+            icon: const Icon(Icons.refresh), label: Text(_label('Request status', 'Suivi de la demande'))),
+          for (final action in [
+            (_label('My list', 'Ma liste'), Icons.add),
+            (_label('Favorites', 'Favoris'), Icons.favorite_border),
+            (_label('Download', 'Télécharger'), Icons.download_outlined),
+            ('Collection', Icons.collections_bookmark_outlined),
+
+            (_label('Mark watched', 'Marquer comme regardé'), Icons.check),
+          ]) MediaAction(label: action.$1, icon: action.$2, state: MediaActionState.notImplemented),
+        ]),
+        const SizedBox(height: MediaDesign.space3),
+        if (snapshot.connectionState != ConnectionState.done || _cinemaBusy)
+          const LinearProgressIndicator()
+        else if (local != null)
+          Text(_label('Available in your library · Original quality', 'Disponible dans votre bibliothèque · Qualité originale'))
+        else
+          Text(_label('No playable local copy available.', 'Aucune copie locale accessible à la lecture.')),
+        if (_acquisitionBusy) const LinearProgressIndicator(),
+        if (_acquisitionMessage != null) Text(_acquisitionMessage!),
+        if (_cinemaError != null) Text(_cinemaError!),
+      ]);
+    });
+
+  Widget _detailPage(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
-    final details = _fetchDetails(item);
-    var selected = 0;
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (context) => Theme(
-        data: theme,
-        child: StatefulBuilder(builder: (context, setPageState) => Scaffold(
+    return Scaffold(
           body: FutureBuilder<Map<Object?, Object?>>(
-            future: details,
+            future: _cinemaDetails,
             builder: (context, snapshot) {
               final data = snapshot.data ?? <Object?, Object?>{};
               final runtime = data['runtime'];
               final genres = data['genres'];
               return CustomScrollView(slivers: [
                 SliverToBoxAdapter(child: LayoutBuilder(builder: (context, constraints) {
-                  final wide = constraints.maxWidth >= 760;
-                  return SizedBox(height: wide ? 490 : 490,
-                    child: Stack(fit: StackFit.expand, children: [
-                      _art(item['backdrop_id'], backdrop: true),
-                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                  final wide = constraints.maxWidth >= MediaDesign.desktop;
+                  final inset = wide ? MediaDesign.space7 : MediaDesign.space6;
+                  final minHeight = MediaDesign.homeHero(
+                    constraints.maxWidth, MediaQuery.sizeOf(context).height);
+                  final overview = _detailText(data['overview']).isNotEmpty
+                    ? _detailText(data['overview']) : _detailText(item['overview']);
+                  return Stack(children: [
+                    Positioned.fill(child: _art(data['backdrop_id'] ?? item['backdrop_id'], backdrop: true)),
+                    Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
                         begin: Alignment.centerLeft, end: Alignment.centerRight,
                         colors: [theme.scaffoldBackgroundColor,
                           theme.scaffoldBackgroundColor.withValues(alpha: .82),
                           theme.scaffoldBackgroundColor.withValues(alpha: .08)],
                         stops: const [0, .35, 1],
-                      ))),
-                      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                      )))),
+                    Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
+                      gradient: LinearGradient(
                         begin: Alignment.bottomCenter, end: Alignment.topCenter,
                         colors: [theme.scaffoldBackgroundColor, Colors.transparent],
                         stops: const [0, .42],
-                      ))),
-                      Positioned(top: 12, left: 16, child: IconButton(
-                        tooltip: 'Back', onPressed: () => Navigator.pop(context),
+                      )))),
+                    Container(
+                      width: double.infinity,
+                      constraints: BoxConstraints(minHeight: minHeight),
+                      alignment: Alignment.bottomLeft,
+                      padding: EdgeInsets.fromLTRB(inset, 68, inset, MediaDesign.space6),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: wide
+                          ? (constraints.maxWidth * .56).clamp(360.0, 760.0).toDouble()
+                          : double.infinity),
+                        child: Column(mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(item['title']?.toString() ?? '',
+                              maxLines: 3, overflow: TextOverflow.ellipsis,
+                              style: (wide ? theme.textTheme.displayMedium : theme.textTheme.headlineMedium)
+                                ?.copyWith(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: MediaDesign.space4),
+                            Wrap(spacing: MediaDesign.space4, runSpacing: MediaDesign.space2, children: [
+                              Text(_metadata({...item, if (data['rating'] is num) 'rating': data['rating']})),
+                              if (runtime is int && runtime > 0) Text(_duration(runtime)),
+                              if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
+                            ]),
+                            if (overview.isNotEmpty) ...[
+                              const SizedBox(height: MediaDesign.space5),
+                              Text(overview, maxLines: wide ? 3 : 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                              TextButton(
+                                onPressed: () => showDialog<void>(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: Text(_label('Synopsis', 'Synopsis')),
+                                    content: SingleChildScrollView(child: Text(overview)),
+                                    actions: [TextButton(
+                                      onPressed: () => Navigator.pop(context),
+                                      child: Text(_label('Close', 'Fermer')),
+                                    )],
+                                  ),
+                                ),
+                                child: Text(_label('Read full synopsis', 'Lire le synopsis complet')),
+                              ),
+                            ],
+                          ]),
+                      ),
+                    ),
+                    Positioned(top: MediaDesign.space4, left: MediaDesign.space5,
+                      child: IconButton(
+                        tooltip: _label('Back', 'Retour'),
+                        onPressed: () => Navigator.pop(context),
                         icon: const Icon(Icons.arrow_back))),
-                      Positioned(left: wide ? 40 : 24, right: 24, bottom: 32,
-                        child: Align(alignment: Alignment.centerLeft,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: wide ? constraints.maxWidth * .52 : constraints.maxWidth - 48),
-                            child: Column(mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(item['title']?.toString() ?? '',
-                                  maxLines: 3, overflow: TextOverflow.ellipsis,
-                                  style: (wide ? theme.textTheme.displayMedium : theme.textTheme.headlineMedium)
-                                    ?.copyWith(fontWeight: FontWeight.w800)),
-                                const SizedBox(height: 12),
-                                Wrap(spacing: 12, runSpacing: 6, children: [
-                                  Text(_metadata(item)),
-                                  if (runtime is int && runtime > 0) Text(_duration(runtime)),
-                                  if (genres is List) Text(genres.whereType<String>().take(3).join(' · ')),
-                                ]),
-                                const SizedBox(height: 18),
-                                Text(_detailText(data['overview']).isNotEmpty
-                                  ? _detailText(data['overview']) : _detailText(item['overview']),
-                                  maxLines: wide ? 5 : 4, overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
-                              ]),
-                          ))),
-                    ]),
-                  );
+                  ]);
                 })),
                 SliverToBoxAdapter(child: Padding(
                   padding: const EdgeInsets.fromLTRB(28, 0, 28, 32),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    _cinemaActions(item, data),
+                    const SizedBox(height: MediaDesign.space6),
                     SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
                       children: [
-                        for (final tab in const [(0, 'About'), (1, 'Cast'), (2, 'Crew'), (3, 'Similar titles')])
-                          InkWell(onTap: () => setPageState(() => selected = tab.$1),
+                        for (final tab in [(0, _label('About', 'À propos')), (1, _label('Cast', 'Distribution')), (2, _label('Crew', 'Équipe technique')), (3, _label('Similar titles', 'Contenus similaires'))])
+                          InkWell(onTap: () => setState(() => _detailTab = tab.$1),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                               decoration: BoxDecoration(border: Border(bottom: BorderSide(
-                                color: selected == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
+                                color: _detailTab == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
                                 width: 3))),
                               child: Text(tab.$2, style: theme.textTheme.titleSmall),
                             )),
@@ -555,23 +896,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     )),
                     const Divider(height: 1),
                     const SizedBox(height: MediaDesign.space5),
-                    if (selected == 0) ...[
-                      Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
-                        for (final action in [
-                          (widget.language == 'fr' ? 'Regarder' : 'Watch', Icons.play_arrow, true),
-                          (widget.language == 'fr' ? 'Bande-annonce' : 'Trailer', Icons.movie_outlined, false),
-                          (widget.language == 'fr' ? 'Ma liste' : 'My list', Icons.add, false),
-                          (widget.language == 'fr' ? 'Favoris' : 'Favorites', Icons.favorite_border, false),
-                          (widget.language == 'fr' ? 'Télécharger' : 'Download', Icons.download_outlined, false),
-                          (widget.language == 'fr' ? 'Collection' : 'Collection', Icons.collections_bookmark_outlined, false),
-                          (widget.language == 'fr' ? 'Marquer comme regardé' : 'Mark watched', Icons.check, false),
-                        ])
-                          MediaAction(label: action.$1, icon: action.$2, primary: action.$3,
-                            state: MediaActionState.notImplemented,
-                            reason: widget.language == 'fr'
-                              ? 'Cette fonctionnalité n’est pas encore disponible.'
-                              : 'This feature is not available yet.'),
-                      ]),
+                    if (_detailTab == 0) ...[
                       const SizedBox(height: MediaDesign.space6),
                       Text('Synopsis',
                         style: theme.textTheme.titleMedium),
@@ -584,28 +909,27 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     if (snapshot.connectionState != ConnectionState.done)
                       const LinearProgressIndicator()
                     else if (snapshot.hasError)
-                      const Text('Additional metadata is temporarily unavailable.')
-                    else if (selected == 0) _aboutDetails(data, item)
-                    else if (selected == 1) _castShelf(_detailRows(data['cast']))
-                    else if (selected == 2) _crewDetails(data)
+                      Text(_label('Additional metadata is temporarily unavailable.', 'Les informations complémentaires sont temporairement indisponibles.'))
+                    else if (_detailTab == 0) _aboutDetails(data, item)
+                    else if (_detailTab == 1) _castShelf(_detailRows(data['cast']))
+                    else if (_detailTab == 2) _crewDetails(data)
                     else ...[
-                      _relatedShelf('Similar titles', _detailRows(data['similar'])),
-                      _relatedShelf('Recommendations', _detailRows(data['recommendations'])),
+                      _relatedShelf(_label('Similar titles', 'Contenus similaires'), _detailRows(data['similar'])),
+                      _relatedShelf(_label('Recommendations', 'Recommandations'), _detailRows(data['recommendations'])),
                       if (_detailRows(data['similar']).isEmpty && _detailRows(data['recommendations']).isEmpty)
-                        const Text('No related titles available.'),
+                        Text(_label('No related titles available.', 'Aucun contenu similaire disponible.')),
                     ],
                   ]),
                 )),
               ]);
             },
           ),
-        )),
-      ),
-    ));
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.detailItem != null) return _detailPage(widget.detailItem!);
     final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -624,32 +948,37 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           const SizedBox(height: 8),
           Align(alignment: Alignment.centerLeft, child: TextButton(
             onPressed: _busy ? null : () => _load(),
-            child: const Text('Retry'),
+            child: Text(_label('Retry', 'Réessayer')),
           )),
         ],
-        if (_shelfMode && _items.isNotEmpty) ...[
+        if (_shelfMode && widget.showHero && _query.isEmpty && _items.isNotEmpty) ...[
           _featured(_items[_featuredIndex.clamp(0, _items.length - 1).toInt()]),
-          const SizedBox(height: 24),
+          const SizedBox(height: MediaDesign.space5),
         ],
+        if (widget.afterHero != null) widget.afterHero!,
         Row(children: [
-          Expanded(child: Text(_query.isEmpty ? 'Popular now' : 'Search results',
+          Expanded(child: Text(widget.sectionTitle ?? (_query.isEmpty ? _label('Popular now', 'Populaires en ce moment') : _label('Search results', 'Résultats de recherche')),
             style: theme.textTheme.titleLarge)),
-          if (widget.showHero && _query.isEmpty)
-            TextButton(onPressed: () => setState(() => _browseAll = !_browseAll),
-              child: Text(_browseAll ? 'Back to home' : 'View all')),
+          if (_items.isNotEmpty && (((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
+              (widget.groupedSearch && _query.isNotEmpty)))
+            TextButton(onPressed: _query.isEmpty && widget.onViewAll != null
+                ? widget.onViewAll : () => setState(() => _browseAll = !_browseAll),
+              child: Text(_browseAll
+                ? widget.groupedSearch ? _label('Show less', 'Réduire') : _label('Back to home', 'Retour à l’accueil')
+                : _label('View all', 'Tout afficher'))),
         ]),
         const SizedBox(height: 8),
         if (!_busy && _error == null && _items.isEmpty)
-          const Text('No titles found.'),
-        if (_shelfMode)
+          Text(_label('No titles found.', 'Aucun titre trouvé.')),
+        if (_shelfMode && _items.isNotEmpty)
           SizedBox(height: 250, child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _items.length,
             separatorBuilder: (_, __) => const SizedBox(width: 14),
             itemBuilder: (_, index) => SizedBox(width: MediaDesign.posterWidth, child: _poster(_items[index])),
           ))
-        else LayoutBuilder(builder: (context, constraints) {
-          final columns = (constraints.maxWidth / 172).floor().clamp(2, 8).toInt();
+        else if (_items.isNotEmpty) LayoutBuilder(builder: (context, constraints) {
+          final columns = (constraints.maxWidth / 172).floor().clamp(1, 8).toInt();
           final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
           return GridView.builder(
             shrinkWrap: true,
@@ -666,9 +995,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         }),
         if (!_shelfMode && _page < _totalPages && _items.isNotEmpty)
           TextButton(onPressed: _busy ? null : () => _load(page: _page + 1),
-            child: const Text('Load more')),
-        const SizedBox(height: 12),
-        const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+            child: Text(_label('Load more', 'Charger plus'))),
       ],
     );
   }

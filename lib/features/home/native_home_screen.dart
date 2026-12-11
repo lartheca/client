@@ -13,7 +13,11 @@ import 'create_profile_dialog.dart';
 import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
+import 'arr_integrations.dart';
 import 'discovery_panel.dart';
+import 'libraries_panel.dart';
+import 'personalized_home.dart';
+import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
 
@@ -24,6 +28,8 @@ class NativeHomeScreen extends StatefulWidget {
     required this.session,
     required this.unlock,
     required this.profileName,
+    this.profileId,
+    this.profileAvatar,
     required this.email,
     required this.onLock,
     required this.onSignOut,
@@ -33,6 +39,8 @@ class NativeHomeScreen extends StatefulWidget {
   final String session;
   final String unlock;
   final String profileName;
+  final String? profileId;
+  final Object? profileAvatar;
   final String email;
   final VoidCallback onLock;
   final Future<void> Function() onSignOut;
@@ -52,6 +60,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _appearanceAvailable = false;
   int _tab = 0;
   int _adminSection = 0;
+  String? _managedAccountId;
+  int _managedProfileGeneration = 0;
+  bool _loadingManagedProfiles = false;
+  bool _savingManagedProfile = false;
+  String? _managedProfilesError;
+  List<Map<String, Object?>> _managedProfiles = [];
   int _accountSection = 0;
   bool _loadingOwnSessions = false;
   bool _revokingOwnSession = false;
@@ -74,6 +88,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
   final _globalSearch = TextEditingController();
+  String _lastSearchQuery = '';
   bool _showScrollTop = false;
   bool _authorized = false;
   bool _loading = true;
@@ -97,8 +112,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void initState() {
     super.initState();
     _streamScroll.addListener(_onStreamScroll);
+    _globalSearch.addListener(_onSearchChanged);
     _loadDevices();
     _loadAppearance();
+    _loadOwnProfiles();
     _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
   }
 
@@ -106,6 +123,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   void dispose() {
     _appearanceTimer?.cancel();
     _streamScroll.dispose();
+    _globalSearch.removeListener(_onSearchChanged);
     _globalSearch.dispose();
     super.dispose();
   }
@@ -129,6 +147,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         final logo = await _assets.load(appearance.values['logo_asset']);
         final background = await _assets.load(appearance.values['background_asset']);
         if (!mounted || _editingAppearance) return;
+        final incomingRevision = appearance.values['revision'];
+        final currentRevision = _appearance.values['revision'];
+        if (incomingRevision is int && currentRevision is int && incomingRevision < currentRevision) return;
         setState(() {
           _appearance = appearance;
           _appearanceAvailable = true;
@@ -241,6 +262,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         ),
         Text(device['shared'] == true ? 'Shared device' : 'Personal device'),
         Text(device['locked_account_id'] == null ? 'No account lock' : 'Locked to an account'),
+        if (device['valid_sessions'] is int) Text('${_accountLabel('Valid sessions', 'Sessions valides')} : ${device['valid_sessions']}'),
+        if (DateTime.tryParse(device['last_seen_at']?.toString() ?? '') case final DateTime seen)
+          Text('${_accountLabel('Last activity', 'Dernière activité')} : ${seen.toLocal()}'),
         if (status == 'pending' || status == 'approved')
           Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
             if (status == 'pending')
@@ -271,9 +295,39 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  void _onSearchChanged() {
+    final query = _globalSearch.text.trim();
+    if (query == _lastSearchQuery) return;
+    if (_lastSearchQuery.isEmpty != query.isEmpty && _streamScroll.hasClients) {
+      _streamScroll.jumpTo(0);
+    }
+    _lastSearchQuery = query;
+  }
+
   void _selectUniverse(int index) {
+    if (_globalSearch.text.isNotEmpty) _globalSearch.clear();
     if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
     setState(() { _tab = 0; _universe = index; });
+  }
+
+  String _universeLabel(int index) => _accountLabel(
+    _universes[index].$1,
+    const ['Accueil', 'Films', 'Séries', 'Musique', 'Livres',
+      'Comics et mangas', 'Livres audio'][index],
+  );
+
+  void _openArea(int value) {
+    if (value == 2 && !_authorized) return;
+    if (value == 3) {
+      widget.onLock();
+      return;
+    }
+    setState(() => _tab = value);
+    if (value == 1) {
+      _loadOwnProfiles();
+      if (_accountSection == 5) _loadOwnSessions();
+    }
+    if (value == 2 && _adminSection == 4) _loadAccounts();
   }
 
   // Only implemented discovery universes are exposed here. Future server
@@ -286,35 +340,97 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     children: [
       ListView(
         controller: _streamScroll,
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
         children: [
           if (!sidebar) ...[
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final index in _visibleUniverses)
-                ChoiceChip(label: Text(_universes[index].$1),
+                ChoiceChip(label: Text(_universeLabel(index)),
                   selected: _universe == index,
                   onSelected: (_) => _selectUniverse(index)),
             ]),
             const SizedBox(height: 16),
           ],
-          DiscoveryPanel(
-            key: ValueKey('discovery-$_universe-${_appearance.string('default_language', 'en')}'),
-            transport: widget.transport,
-            session: widget.session,
-            unlock: widget.unlock,
-            kind: _universe == 2 ? 'series' : 'movie',
-            language: _appearance.string('default_language', 'en'),
-            scrollController: _streamScroll,
-            searchController: _globalSearch,
-            showHero: _universe == 0 && _appearance.flag('show_hero', true),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _globalSearch,
+            builder: (context, value, _) {
+              final query = value.text.trim();
+              final searching = query.isNotEmpty;
+              final language = _appearance.string('default_language', 'en');
+              // Only use the existing movie and series discovery capabilities.
+              // Never infer access to other media or private libraries.
+              if (searching || _universe == 0) {
+                final mode = searching ? 'search' : 'home';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (searching) ...[
+                      Text(_accountLabel('Search results', 'Résultats de recherche'),
+                        style: theme.textTheme.headlineSmall),
+                      const SizedBox(height: MediaDesign.space3),
+                      Text(_accountLabel('Movies and series', 'Films et séries'),
+                        style: theme.textTheme.bodyMedium),
+                      const SizedBox(height: MediaDesign.space6),
+                    ],
+                    DiscoveryPanel(
+                      key: ValueKey('$mode-movie-$language'),
+                      transport: widget.transport,
+                      session: widget.session,
+                      unlock: widget.unlock,
+                      kind: 'movie',
+                      language: language,
+                      searchController: _globalSearch,
+                      showHero: !searching && _appearance.flag('show_hero', true),
+                      afterHero: searching ? null : PersonalizedHomePanel(
+                        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                        language: language, onLibraries: () => _openArea(5)),
+                      heroHeight: _appearance.string('hero_height', 'medium'),
+                      homeShelf: !searching,
+                      groupedSearch: searching,
+                      sectionTitle: searching
+                        ? _accountLabel('Movies', 'Films')
+                        : _accountLabel('Popular movies', 'Films populaires'),
+                      onViewAll: searching ? null : () => _selectUniverse(1),
+                    ),
+                    const SizedBox(height: MediaDesign.space6),
+                    DiscoveryPanel(
+                      key: ValueKey('$mode-series-$language'),
+                      transport: widget.transport,
+                      session: widget.session,
+                      unlock: widget.unlock,
+                      kind: 'series',
+                      language: language,
+                      searchController: _globalSearch,
+                      homeShelf: !searching,
+                      groupedSearch: searching,
+                      sectionTitle: searching
+                        ? _accountLabel('Series', 'Séries')
+                        : _accountLabel('Popular series', 'Séries populaires'),
+                      onViewAll: searching ? null : () => _selectUniverse(2),
+                    ),
+                  ],
+                );
+              }
+              return DiscoveryPanel(
+                key: ValueKey('discovery-$_universe-$language'),
+                transport: widget.transport,
+                session: widget.session,
+                unlock: widget.unlock,
+                kind: _universe == 2 ? 'series' : 'movie',
+                language: language,
+                scrollController: _streamScroll,
+                searchController: _globalSearch,
+                sectionTitle: _universeLabel(_universe),
+              );
+            },
           ),
         ],
       ),
       if (_showScrollTop)
         Positioned(right: 24, bottom: 24, child: FloatingActionButton.small(
-          heroTag: null, tooltip: 'Back to top',
+          heroTag: null, tooltip: _accountLabel('Back to top', 'Retour en haut'),
           onPressed: () => _streamScroll.animateTo(0,
-            duration: MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 1) : const Duration(milliseconds: 240),
+            duration: MediaQuery.disableAnimationsOf(context) ? const Duration(milliseconds: 1) : _appearance.motionDuration(false) == Duration.zero ? const Duration(milliseconds: 1) : _appearance.motionDuration(false),
             curve: Curves.easeOutCubic),
           child: const Icon(Icons.keyboard_arrow_up),
         )),
@@ -324,13 +440,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Widget _desktopSidebar(ThemeData theme) {
     Widget entry(String label, IconData icon, bool selected, VoidCallback action) {
       final colors = theme.colorScheme;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Tooltip(message: label, child: Material(
+      final tile = Material(
           color: selected ? colors.primary.withValues(alpha: .16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: MediaDesign.panelCorners(theme),
           child: InkWell(
-            borderRadius: BorderRadius.circular(10), onTap: action,
+            borderRadius: MediaDesign.panelCorners(theme), onTap: action,
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
               child: Row(mainAxisAlignment: _compactSidebar ? MainAxisAlignment.center : MainAxisAlignment.start,
                 children: [
@@ -343,35 +457,65 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 ]),
             ),
           ),
-        )),
+        );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Semantics(
+          selected: selected,
+          label: _compactSidebar ? label : null,
+          child: _compactSidebar ? Tooltip(message: label, child: tile) : tile,
+        ),
       );
     }
     return ColoredBox(color: theme.colorScheme.surface, child: Column(children: [
       Align(alignment: Alignment.centerRight, child: IconButton(
-        tooltip: _compactSidebar ? 'Expand navigation' : 'Collapse navigation',
+        tooltip: _compactSidebar ? _accountLabel('Expand navigation', 'Déployer la navigation') : _accountLabel('Collapse navigation', 'Réduire la navigation'),
         onPressed: () => setState(() => _compactSidebar = !_compactSidebar),
         icon: Icon(_compactSidebar ? Icons.menu_open : Icons.menu),
       )),
       Expanded(child: ListView(children: [
-        if (!_compactSidebar) const Padding(padding: EdgeInsets.fromLTRB(20, 12, 12, 8),
-          child: Text('STREAMING')),
+        if (!_compactSidebar) Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+          child: Text(_accountLabel('DISCOVER', 'DÉCOUVRIR'),
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant, letterSpacing: 1.1)),
+        ),
         for (final index in _visibleUniverses)
-          entry(_universes[index].$1, _universes[index].$2,
+          entry(_universeLabel(index), _universes[index].$2,
             _tab == 0 && _universe == index, () => _selectUniverse(index)),
-        const Divider(indent: 12, endIndent: 12, height: 32),
-        entry('Account settings', Icons.person_outline, _tab == 1, () {
-          setState(() => _tab = 1); _loadOwnProfiles();
-          if (_accountSection == 5) _loadOwnSessions();
-        }),
-        if (_authorized)
-          entry('Server administration', Icons.settings_outlined, _tab == 2, () {
-            setState(() => _tab = 2);
-            if (_adminSection == 4) _loadAccounts();
-          }),
+        entry(_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined,
+          _tab == 5, () => _openArea(5)),
       ])),
-      entry('Lock profile', Icons.lock_outline, false, widget.onLock),
-      const SizedBox(height: 8),
+      const Divider(indent: 12, endIndent: 12, height: 24),
+      entry(_accountLabel('Account settings', 'Réglages du compte'),
+        Icons.person_outline, _tab == 1, () => _openArea(1)),
+      entry(_accountLabel('Lock profile', 'Verrouiller le profil'),
+        Icons.lock_outline, false, widget.onLock),
+      const SizedBox(height: MediaDesign.space3),
     ]));
+  }
+
+  Map<String, Object?>? get _activeProfile => widget.profileId == null
+    ? null : _ownProfiles.where((p) => p['id'] == widget.profileId).firstOrNull;
+
+  String get _activeProfileName => _activeProfile?['name']?.toString() ?? widget.profileName;
+
+  Widget _activeAvatar(ThemeData theme, {double size = 40}) {
+    final active = _activeProfile;
+    final avatar = active == null ? widget.profileAvatar : active['avatar'];
+    final fill = ProfileAvatars.color(avatar) ?? theme.colorScheme.primary;
+    return Container(
+      width: size, height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: BorderRadius.circular(
+          _appearance.avatarRadius.clamp(0, size / 2).toDouble()),
+      ),
+      child: Text(ProfileAvatars.symbol(avatar, _activeProfileName),
+        style: TextStyle(fontSize: size * .48,
+          color: ServerAppearance.readable(fill, theme.colorScheme.onPrimary))),
+    );
   }
 
   Future<void> _loadOwnProfiles() async {
@@ -495,7 +639,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Future<void> _loadAccounts({bool more = false}) async {
     if (_loadingAccounts || !_authorized) return;
     if (more && _accountCursor == null) return;
-    setState(() { _loadingAccounts = true; _accountsError = null; });
+    setState(() {
+      _loadingAccounts = true;
+      _accountsError = null;
+      if (!more) _accounts = [];
+    });
     try {
       final path = more ? '/api/v1/accounts?after=${Uri.encodeQueryComponent(_accountCursor!)}' : '/api/v1/accounts';
       final result = await widget.transport.request('GET', path,
@@ -603,6 +751,79 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       );
     } catch (_) {
       if (mounted) setState(() => _accountsError = 'Invitation operation failed.');
+    } finally {
+      if (mounted) setState(() => _managingAccount = false);
+    }
+  }
+
+  Future<void> _issuePairingTicket(Map<String, Object?> account) async {
+    final id = account['id'];
+    if (!_authorized || _loadingAccounts || _managingAccount ||
+        id is! String || id.isEmpty || account['status'] != 'active') return;
+    setState(() { _managingAccount = true; _accountsError = null; });
+    try {
+      final seconds = await showDialog<int>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(_accountLabel('Pair a device', 'Associer un appareil')),
+          children: [
+            Padding(padding: const EdgeInsets.all(MediaDesign.space5),
+              child: Text(_accountLabel(
+                'This single-use ticket binds the new device to the selected account. Share it privately.',
+                'Ce ticket à usage unique associe le nouvel appareil au compte sélectionné. Transmettez-le en privé.'))),
+            for (final duration in [
+              (3600, _accountLabel('1 hour', '1 heure')),
+              (86400, _accountLabel('24 hours', '24 heures')),
+              (604800, _accountLabel('7 days', '7 jours')),
+            ])
+              SimpleDialogOption(onPressed: () => Navigator.pop(context, duration.$1),
+                child: Text(duration.$2)),
+            SimpleDialogOption(onPressed: () => Navigator.pop(context),
+              child: Text(_accountLabel('Cancel', 'Annuler'))),
+          ],
+        ),
+      );
+      if (!mounted || seconds == null) return;
+      final response = await widget.transport.request('POST', '/api/v1/tickets',
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'account_id': id, 'expires_in': seconds}));
+      if (!mounted) return;
+      final body = response['body'];
+      if (response['status'] != 201 || body is! Map ||
+          body['ticket'] is! String || (body['ticket'] as String).isEmpty) {
+        setState(() => _accountsError = _accountLabel(
+          'Unable to create pairing ticket. Check permissions and server availability.',
+          'Impossible de créer le ticket. Vérifiez les autorisations et la disponibilité du serveur.'));
+        return;
+      }
+      final ticket = body['ticket'] as String;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(_accountLabel('Pairing ticket', 'Ticket d’appairage')),
+          content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(account['display_name']?.toString() ?? ''),
+              Text('${_accountLabel('Expires', 'Expiration')} : ${body['expires_at'] ?? '—'}'),
+              const SizedBox(height: MediaDesign.space4),
+              Text(_accountLabel('This secret is shown only once.', 'Ce secret ne sera affiché qu’une seule fois.')),
+              const SizedBox(height: MediaDesign.space4),
+              SelectableText(ticket),
+            ],
+          ))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context),
+              child: Text(_accountLabel('Close', 'Fermer'))),
+            FilledButton(onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: ticket));
+              if (context.mounted) Navigator.pop(context);
+            }, child: Text(_accountLabel('Copy and close', 'Copier et fermer'))),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _accountsError = _accountLabel(
+        'Pairing ticket creation failed.', 'La création du ticket a échoué.'));
     } finally {
       if (mounted) setState(() => _managingAccount = false);
     }
@@ -750,13 +971,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     final content = switch (_accountSection) {
       1 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
-        Expanded(child: Text('My profiles', style: theme.textTheme.titleLarge)),
-        IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: 'Refresh profiles'),
+        Expanded(child: Text(_accountLabel('My profiles', 'Mes profils'), style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loadingProfiles ? null : _loadOwnProfiles, icon: const Icon(Icons.refresh), tooltip: _accountLabel('Refresh profiles', 'Actualiser les profils')),
       ]),
       if (_loadingProfiles || _savingAvatar || _creatingProfile) const LinearProgressIndicator(),
       Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
         onPressed: _loadingProfiles || _savingAvatar || _creatingProfile || _ownProfiles.length >= 10 ? null : () => _createProfile(),
-        icon: const Icon(Icons.person_add_outlined), label: const Text('Add profile'),
+        icon: const Icon(Icons.person_add_outlined), label: Text(_accountLabel('Add profile', 'Ajouter un profil')),
       )),
       if (_profilesError != null) Text(_profilesError!),
       for (final profile in _ownProfiles)
@@ -767,9 +988,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               style: const TextStyle(fontSize: 24)),
           ),
           title: Text(profile['name']?.toString() ?? 'Profile'),
-          subtitle: Text(profile['is_main'] == true ? 'Main profile' : 'Secondary profile'),
+          subtitle: Text(profile['is_main'] == true ? _accountLabel('Main profile', 'Profil principal') : _accountLabel('Secondary profile', 'Profil secondaire')),
           trailing: profile['is_main'] == true
-            ? IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Change avatar',
+            ? IconButton(icon: const Icon(Icons.edit_outlined), tooltip: _accountLabel('Change avatar', 'Changer l’avatar'),
                 onPressed: _savingAvatar || _loadingProfiles || _creatingProfile ? null : () => _changeAvatar(profile))
             : PopupMenuButton<String>(
                 enabled: !_savingAvatar && !_loadingProfiles && !_creatingProfile,
@@ -777,9 +998,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                   if (action == 'edit') _createProfile(profile);
                   if (action == 'delete') _deleteProfile(profile);
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('Edit profile')),
-                  PopupMenuItem(value: 'delete', child: Text('Delete profile')),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'edit', child: Text(_accountLabel('Edit profile', 'Modifier le profil'))),
+                  PopupMenuItem(value: 'delete', child: Text(_accountLabel('Delete profile', 'Supprimer le profil'))),
                 ],
               ),
         )),
@@ -806,22 +1027,27 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           subtitle: Text(_languages[_appearance.string('default_language', 'en')] ?? 'English')),
         unavailable(_accountLabel('Personal language', 'Langue personnelle'), pending, Icons.translate),
         unavailable(_accountLabel('Personal appearance', 'Apparence personnelle'), pending, Icons.palette_outlined),
+        unavailable(_accountLabel('Home sections', 'Sections de l’accueil'), pending, Icons.dashboard_outlined),
+        unavailable(_accountLabel('Watchlist', 'Liste à regarder'), pending, Icons.bookmark_border),
+        unavailable(_accountLabel('Favorites', 'Favoris'), pending, Icons.favorite_border),
       ]),
       4 => Column(children: [
         unavailable(_accountLabel('Audio language', 'Langue audio'), pending, Icons.audiotrack),
         unavailable(_accountLabel('Subtitles', 'Sous-titres'), pending, Icons.subtitles_outlined),
         unavailable(_accountLabel('Playback quality', 'Qualité de lecture'), pending, Icons.high_quality),
+        unavailable(_accountLabel('Autoplay next episode', 'Lecture automatique de l’épisode suivant'), pending, Icons.skip_next),
+        unavailable(_accountLabel('Resume playback', 'Reprendre la lecture'), pending, Icons.play_circle_outline),
+        unavailable(_accountLabel('Download quality', 'Qualité des téléchargements'), pending, Icons.download_outlined),
       ]),
       5 => _personalDevices(),
-      6 => unavailable(_accountLabel('Notification preferences', 'Préférences de notification'), pending, Icons.notifications_outlined),
+      6 => _notificationPreferences(theme),
       _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(MediaDesign.space6),
           child: Row(children: [
-            CircleAvatar(radius: 28, child: Text(widget.profileName.trim().isEmpty ? '?' :
-              widget.profileName.trim().characters.first.toUpperCase())),
+            _activeAvatar(theme, size: 64),
             const SizedBox(width: MediaDesign.space5),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(widget.profileName, style: theme.textTheme.titleLarge),
+              Text(_activeProfileName, style: theme.textTheme.titleLarge),
               const SizedBox(height: MediaDesign.space2),
               Text(widget.email),
             ])),
@@ -840,58 +1066,23 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       if (value == 1) _loadOwnProfiles();
       if (value == 5) _loadOwnSessions();
     }
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= MediaDesign.desktop;
-      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
-        if (!wide) DropdownButton<int>(value: _accountSection, isExpanded: true,
-          items: [for (var index = 0; index < sections.length; index++)
-            DropdownMenuItem(value: index, child: Text(sections[index].$1))],
-          onChanged: (value) { if (value != null) select(value); }),
-        Text(sections[_accountSection].$1, style: theme.textTheme.headlineSmall),
-        const SizedBox(height: MediaDesign.space6),
-        content,
-      ]);
-      if (!wide) return panel;
-      return Row(children: [
-        SizedBox(width: 208, child: ListView(padding: const EdgeInsets.all(MediaDesign.space4), children: [
-          Padding(padding: const EdgeInsets.all(MediaDesign.space4),
-            child: Text(_accountLabel('Account', 'Compte'), style: theme.textTheme.titleMedium)),
-          for (var index = 0; index < sections.length; index++)
-            ListTile(selected: index == _accountSection,
-              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
-              leading: Icon(sections[index].$2), title: Text(sections[index].$1),
-              onTap: () => select(index)),
-        ])),
-        const VerticalDivider(width: 1),
-        Expanded(child: panel),
-      ]);
-    });
+    return MediaSettingsLayout(
+      title: _accountLabel('Account', 'Compte'),
+      sections: sections,
+      selected: _accountSection,
+      onSelected: select,
+      content: content,
+    );
   }
 
-  Future<void> _openThemeStudio() async {
-    if (_editingAppearance || _fetchingAppearance || !_appearanceAvailable) return;
-    _editingAppearance = true;
-    try {
-      final result = await Navigator.of(context).push<ServerAppearance>(
-        MaterialPageRoute(builder: (_) => ThemeStudio(
-          initial: _appearance, transport: widget.transport,
-          session: widget.session, unlock: widget.unlock,
-        )),
-      );
-      if (mounted && result != null) {
-        final logo = await _assets.load(result.values['logo_asset']);
-        final background = await _assets.load(result.values['background_asset']);
-        if (mounted) setState(() {
-          _appearance = result;
-          _logo = logo;
-          _background = background;
-        });
-      }
-    } finally {
-      _editingAppearance = false;
-      if (mounted) await _loadAppearance();
-    }
+  Future<void> _applyPublishedAppearance(ServerAppearance result) async {
+    if (!mounted) return;
+    setState(() => _appearance = result);
+    final logo = await _assets.load(result.values['logo_asset']);
+    final background = await _assets.load(result.values['background_asset']);
+    if (!mounted || _appearance.values['revision'] != result.values['revision']) return;
+    setState(() { _logo = logo; _background = background; });
+    await _syncNativeBranding();
   }
 
   Future<void> _saveDefaultLanguage(String language) async {
@@ -929,6 +1120,219 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     }
   }
 
+  void _selectManagedAccount(Map<String, Object?>? account) {
+    final id = account?['id'];
+    _managedProfileGeneration++;
+    setState(() {
+      _managedAccountId = id is String ? id : null;
+      _managedProfiles = [];
+      _managedProfilesError = null;
+      _loadingManagedProfiles = false;
+    });
+    if (id is String) unawaited(_loadManagedProfiles(id));
+  }
+
+  Future<void> _loadManagedProfiles(String accountId) async {
+    if (!_authorized || _managedAccountId != accountId || _loadingManagedProfiles) return;
+    final generation = ++_managedProfileGeneration;
+    setState(() {
+      _loadingManagedProfiles = true;
+      _managedProfilesError = null;
+    });
+    try {
+      final result = await widget.transport.request(
+        'GET', '/api/v1/accounts/${Uri.encodeComponent(accountId)}/profiles',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted || generation != _managedProfileGeneration ||
+          _managedAccountId != accountId) return;
+      final body = result['body'];
+      setState(() {
+        if (result['status'] == 200 && body is List) {
+          _managedProfiles = body.whereType<Map<Object?, Object?>>()
+            .map((p) => Map<String, Object?>.from(p)).toList();
+        } else {
+          _managedProfiles = [];
+          _managedProfilesError = switch (result['status']) {
+            404 || 405 || 501 => _accountLabel('Update the server to manage other accounts’ profiles.',
+              'Mettez le serveur à jour pour gérer les profils des autres comptes.'),
+            401 || 403 => _accountLabel('Administrator authorization or main-profile unlock required.',
+              'Autorisation administrateur et profil principal déverrouillé requis.'),
+            _ => _accountLabel('Unable to load profiles.', 'Impossible de charger les profils.'),
+          };
+        }
+      });
+    } catch (_) {
+      if (mounted && generation == _managedProfileGeneration) setState(() {
+        _managedProfiles = [];
+        _managedProfilesError = _accountLabel('Unable to reach the server.', 'Impossible de joindre le serveur.');
+      });
+    } finally {
+      if (mounted && generation == _managedProfileGeneration) {
+        setState(() => _loadingManagedProfiles = false);
+      }
+    }
+  }
+
+  Future<void> _editManagedAge(Map<String, Object?> account, Map<String, Object?> profile) async {
+    final accountId = account['id'];
+    final profileId = profile['id'];
+    if (!_authorized || _savingManagedProfile || _loadingManagedProfiles ||
+        account['is_admin'] == true || profile['is_main'] == true ||
+        accountId is! String || profileId is! String ||
+        _managedAccountId != accountId) return;
+    final existing = profile['max_age'];
+    final choices = <int>{-1, 0, 6, 10, 12, 16, 18, 21,
+      if (existing is int && existing >= 0 && existing <= 21) existing}.toList()..sort();
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(_accountLabel('Age restriction', 'Restriction d’âge')),
+        children: [
+          Padding(padding: const EdgeInsets.all(MediaDesign.space5), child: Text(
+            _accountLabel('Changing this restriction revokes the profile’s current unlock. Restricted discovery may be blocked until classification filtering is available.',
+              'Modifier cette restriction invalide le déverrouillage actuel du profil. La découverte peut être bloquée tant que le filtrage par classification n’est pas disponible.'))),
+          for (final age in choices)
+            SimpleDialogOption(onPressed: () => Navigator.pop(context, age),
+              child: Text(age == -1 ? _accountLabel('No age restriction', 'Aucune restriction d’âge')
+                : _accountLabel('Maximum rating age: $age', 'Classification maximale : $age ans'))),
+          SimpleDialogOption(onPressed: () => Navigator.pop(context),
+            child: Text(_accountLabel('Cancel', 'Annuler'))),
+        ],
+      ),
+    );
+    if (!mounted || selected == null || _managedAccountId != accountId) return;
+    final age = selected == -1 ? null : selected;
+    if (age == existing) return;
+    setState(() { _savingManagedProfile = true; _managedProfilesError = null; });
+    try {
+      final result = await widget.transport.request('PATCH',
+        '/api/v1/accounts/${Uri.encodeComponent(accountId)}/profiles/${Uri.encodeComponent(profileId)}/restriction',
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'max_age': age}));
+      if (!mounted || _managedAccountId != accountId) return;
+      if (result['status'] == 204) {
+        await _loadManagedProfiles(accountId);
+      } else {
+        setState(() => _managedProfilesError = _accountLabel(
+          'Restriction not saved. Check server version and administrator permissions.',
+          'Restriction non enregistrée. Vérifiez la version du serveur et les autorisations administrateur.'));
+      }
+    } catch (_) {
+      if (mounted && _managedAccountId == accountId) setState(() =>
+        _managedProfilesError = _accountLabel('Unable to save the restriction.', 'Impossible d’enregistrer la restriction.'));
+    } finally {
+      if (mounted) setState(() => _savingManagedProfile = false);
+    }
+  }
+
+  Widget _managedAccountDetails(ThemeData theme, Map<String, Object?> account) {
+    final id = account['id'];
+    final devices = _devices.where((d) =>
+      id is String && d['locked_account_id'] == id).toList();
+    final pending = _accountLabel('Server support not available yet', 'Non pris en charge par le serveur');
+    final admin = account['is_admin'] == true;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Align(alignment: Alignment.centerLeft, child: TextButton.icon(
+        onPressed: _savingManagedProfile ? null : () => _selectManagedAccount(null),
+        icon: const Icon(Icons.arrow_back),
+        label: Text(_accountLabel('All users', 'Tous les utilisateurs')),
+      )),
+      Text(account['display_name']?.toString() ?? _accountLabel('Account', 'Compte'),
+        style: theme.textTheme.headlineMedium),
+      Text(account['email']?.toString() ?? ''),
+      const SizedBox(height: MediaDesign.space6),
+      Text(_accountLabel('Account and security', 'Compte et sécurité'), style: theme.textTheme.titleLarge),
+      Card(child: Column(children: [
+        ListTile(title: Text(_accountLabel('Role', 'Rôle')),
+          subtitle: Text(admin ? _accountLabel('Administrator', 'Administrateur') : _accountLabel('User', 'Utilisateur'))),
+        ListTile(title: Text(_accountLabel('Status', 'État')),
+          subtitle: Text(switch (account['status']) {
+            'active' => _accountLabel('Active', 'Actif'),
+            'disabled' => _accountLabel('Suspended', 'Suspendu'),
+            'expired' => _accountLabel('Expired', 'Expiré'),
+            _ => _accountLabel('Unknown', 'Inconnu'),
+          })),
+        ListTile(title: Text(_accountLabel('Approve own devices', 'Approuver ses appareils')),
+          subtitle: Text(account['can_approve_devices'] == true
+            ? _accountLabel('Allowed', 'Autorisé') : _accountLabel('Not allowed', 'Non autorisé'))),
+        ListTile(title: Text(_accountLabel('Expiration', 'Expiration')),
+          subtitle: Text(DateTime.tryParse(account['expires_at']?.toString() ?? '')?.toLocal().toString()
+            ?? _accountLabel('No expiration', 'Sans expiration'))),
+        ListTile(leading: const Icon(Icons.edit_outlined),
+          title: Text(_accountLabel('Edit account settings', 'Modifier les paramètres du compte')),
+          enabled: !admin && !_managingAccount && !_loadingAccounts,
+          onTap: admin || _managingAccount || _loadingAccounts ? null : () => _manageAccount(account)),
+      ])),
+      if (_accountsError != null) Text(_accountsError!),
+      const SizedBox(height: MediaDesign.space6),
+      Row(children: [
+        Expanded(child: Text(_accountLabel('Profiles', 'Profils'), style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loadingManagedProfiles || _savingManagedProfile || id is! String
+          ? null : () => _loadManagedProfiles(id),
+          tooltip: _accountLabel('Refresh', 'Actualiser'), icon: const Icon(Icons.refresh)),
+      ]),
+      if (_loadingManagedProfiles || _savingManagedProfile) const LinearProgressIndicator(),
+      Card(child: Column(children: [
+        ListTile(leading: const Icon(Icons.group_outlined),
+          title: Text(_accountLabel('Number of profiles', 'Nombre de profils')),
+          subtitle: Text(account['profile_count']?.toString() ?? '—')),
+        for (final profile in _managedProfiles)
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: ProfileAvatars.color(profile['avatar']) ?? theme.colorScheme.primaryContainer,
+              child: Text(ProfileAvatars.symbol(profile['avatar'], profile['name']?.toString() ?? '')),
+            ),
+            title: Text(profile['name']?.toString() ?? ''),
+            subtitle: Text([
+              profile['is_main'] == true ? _accountLabel('Main profile', 'Profil principal')
+                : _accountLabel('Secondary profile', 'Profil secondaire'),
+              if (profile['pin_required'] == true) _accountLabel('PIN required', 'PIN requis'),
+              profile['max_age'] is int ? _accountLabel('Maximum age: ${profile['max_age']}', 'Âge maximal : ${profile['max_age']} ans')
+                : _accountLabel('No age restriction', 'Sans restriction d’âge'),
+            ].join(' · ')),
+            trailing: admin || profile['is_main'] == true ? null : IconButton(
+              tooltip: _accountLabel('Edit age restriction', 'Modifier la restriction d’âge'),
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _savingManagedProfile || _loadingManagedProfiles ? null
+                : () => _editManagedAge(account, profile)),
+          ),
+      ])),
+      if (_managedProfilesError != null) Padding(
+        padding: const EdgeInsets.all(MediaDesign.space3),
+        child: Text(_managedProfilesError!)),
+      const SizedBox(height: MediaDesign.space6),
+      Text(_accountLabel('Library access', 'Accès aux bibliothèques'), style: theme.textTheme.titleLarge),
+      Card(child: ListTile(leading: const Icon(Icons.lock_outline),
+        title: Text(_accountLabel('Library permissions', 'Autorisations des bibliothèques')),
+        subtitle: Text(pending), enabled: false)),
+      const SizedBox(height: MediaDesign.space6),
+      Row(children: [
+        Expanded(child: Text(_accountLabel('Devices linked to this account', 'Appareils liés à ce compte'),
+          style: theme.textTheme.titleLarge)),
+        IconButton(onPressed: _loading ? null : _loadDevices,
+          tooltip: _accountLabel('Refresh', 'Actualiser'), icon: const Icon(Icons.refresh)),
+      ]),
+      Align(alignment: Alignment.centerLeft, child: FilledButton.icon(
+        onPressed: _managingAccount || _loadingAccounts || account['status'] != 'active'
+          ? null : () => _issuePairingTicket(account),
+        icon: const Icon(Icons.add_link),
+        label: Text(_accountLabel('Pair a new device', 'Associer un nouvel appareil')),
+      )),
+      const SizedBox(height: MediaDesign.space4),
+      if (_loading || _mutatingDevice || _managingAccount) const LinearProgressIndicator(),
+      if (_error != null) Text(_error!),
+      if (_deviceMessage != null) Text(_deviceMessage!),
+      if (!_loading && _error == null && devices.isEmpty)
+        Text(_accountLabel('No devices explicitly linked to this account.',
+          'Aucun appareil explicitement lié à ce compte.')),
+      for (final device in devices) _deviceCard(device),
+      const SizedBox(height: MediaDesign.space3),
+      Text(_accountLabel('Shared or unlocked devices may not appear in this list.',
+        'Les appareils partagés ou sans compte assigné peuvent ne pas apparaître ici.'),
+        style: theme.textTheme.bodySmall),
+    ]);
+  }
+
   Widget _administration(ThemeData theme) {
     final sections = [
       (_accountLabel('Dashboard', 'Tableau de bord'), Icons.dashboard_outlined),
@@ -939,9 +1343,16 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       (_accountLabel('Metadata providers', 'Métadonnées'), Icons.storage_outlined),
       (_accountLabel('External integrations', 'Intégrations'), Icons.extension_outlined),
       (_accountLabel('About', 'À propos'), Icons.info_outline),
+      (_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
     ];
     Widget content;
-    if (_adminSection == 1) {
+    if (_adminSection == 8) {
+      content = LibrariesPanel(
+        key: const ValueKey('admin-libraries'),
+        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+        language: _appearance.string('default_language', 'en'), admin: true,
+      );
+    } else if (_adminSection == 1) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: Text('Managed devices', style: theme.textTheme.headlineSmall)),
@@ -995,8 +1406,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             ),
           const SizedBox(height: 8),
         ] else
-          const Text('Configuration and connection testing are not yet available.'),
-        for (final entry in entries.where((entry) => !metadata || (entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv')))
+          ArrIntegrations(transport: widget.transport, session: widget.session,
+            unlock: widget.unlock, language: _appearance.string('default_language', 'en')),
+        for (final entry in entries.where((entry) => metadata
+          ? entry.$1 != 'TMDB' && entry.$1 != 'Fanart.tv'
+          : !const ['Prowlarr', 'Sonarr', 'Radarr'].contains(entry.$1)))
           Card(child: ListTile(
             leading: Icon(metadata ? Icons.storage_outlined : Icons.extension_outlined),
             title: Text(entry.$1),
@@ -1017,18 +1431,23 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               'Propulsé par Lartheca · Alpha de développement')),
           ]))),
         const SizedBox(height: MediaDesign.space6),
+        ServerHealthCard(transport: widget.transport, language: _appearance.string('default_language', 'en')),
+        const SizedBox(height: MediaDesign.space6),
         Text(_accountLabel('Metadata and contributions', 'Métadonnées et contributions'),
           style: theme.textTheme.titleLarge),
         const SizedBox(height: MediaDesign.space3),
-        const Text('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+        Text(_accountLabel('This product uses the TMDB API but is not endorsed or certified by TMDB.',
+          'Ce produit utilise l’API TMDB, mais n’est ni approuvé ni certifié par TMDB.')),
         const SizedBox(height: MediaDesign.space3),
         Text(_accountLabel('Optional artwork provider: Fanart.tv.',
           'Fournisseur facultatif d’illustrations : Fanart.tv.')),
       ]);
     } else if (_adminSection == 4) {
-      content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      final selectedAccount = _loadingAccounts
+        ? null : _accounts.where((a) => a['id'] == _managedAccountId).firstOrNull;
+      content = selectedAccount != null ? _managedAccountDetails(theme, selectedAccount) : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: Text('Users', style: theme.textTheme.headlineSmall)),
+          Expanded(child: Text(_accountLabel('Users', 'Utilisateurs'), style: theme.textTheme.headlineSmall)),
           IconButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(), icon: const Icon(Icons.refresh), tooltip: 'Refresh accounts'),
         ]),
         if (_loadingAccounts || _managingAccount) const LinearProgressIndicator(),
@@ -1043,9 +1462,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             title: Text(account['display_name']?.toString() ?? 'Account'),
             subtitle: Text("${account['email']} · ${account['is_admin'] == true ? 'Administrator' : 'User'} · ${account['profile_count']} profiles"),
             trailing: Chip(label: Text(account['status']?.toString() ?? 'Unknown')),
-            onTap: account['is_admin'] == true || _managingAccount || _loadingAccounts ? null : () => _manageAccount(account),
+            onTap: _managingAccount || _loadingAccounts || _savingManagedProfile ? null : () => _selectManagedAccount(account),
           )),
-        if (_accountCursor != null) TextButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(more: true), child: const Text('Load more')),
+        if (_accountCursor != null) TextButton(onPressed: _loadingAccounts ? null : () => _loadAccounts(more: true), child: Text(_accountLabel('Load more', 'Charger plus'))),
       ]);
     } else if (_adminSection == 3) {
       final language = _appearance.string('default_language', 'en');
@@ -1071,15 +1490,17 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ]);
     } else if (_adminSection == 2) {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Appearance', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: 16),
-        Card(child: ListTile(
-          leading: const Icon(Icons.palette_outlined),
-          title: const Text('Theme Studio'),
-          subtitle: Text(_appearanceAvailable ? 'Identity, colors, style and layout' : 'Appearance API unavailable'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _appearanceAvailable ? _openThemeStudio : null,
-        )),
+        Text(_accountLabel('Appearance', 'Apparence'), style: theme.textTheme.headlineSmall),
+        const SizedBox(height: MediaDesign.space5),
+        if (_appearanceAvailable)
+          ThemeStudio(initial: _appearance, transport: widget.transport,
+            session: widget.session, unlock: widget.unlock,
+            onPublished: (result) => unawaited(_applyPublishedAppearance(result)))
+        else ...[
+          Text(_accountLabel('Appearance API unavailable', 'Service d’apparence indisponible')),
+          TextButton(onPressed: _fetchingAppearance ? null : _loadAppearance,
+            child: Text(_accountLabel('Retry', 'Réessayer'))),
+        ],
       ]);
     } else {
       content = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1102,61 +1523,82 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         const Text('Counts include only devices you are authorized to manage.'),
       ]);
     }
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= MediaDesign.desktop;
-      final panel = ListView(padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)), children: [
-        if (!wide) ...[
-          DropdownButton<int>(value: _adminSection, isExpanded: true,
-            items: [for (var i = 0; i < sections.length; i++)
-              DropdownMenuItem(value: i, child: Text(sections[i].$1))],
-            onChanged: (i) { if (i != null) _selectAdminSection(i); }),
-          const SizedBox(height: 16),
-        ],
-        content,
-      ]);
-      if (!wide) return panel;
-      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(width: 220, child: ListView(padding: const EdgeInsets.all(12), children: [
-          const Padding(padding: EdgeInsets.all(12), child: Text('Administration')),
-          for (var i = 0; i < sections.length; i++)
-            ListTile(selected: _adminSection == i,
-              selectedTileColor: theme.colorScheme.primary.withValues(alpha: .12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(MediaDesign.radius)),
-              leading: Icon(sections[i].$2),
-              title: Text(sections[i].$1), onTap: () => _selectAdminSection(i)),
-        ])),
-        const VerticalDivider(width: 1),
-        Expanded(child: panel),
-      ]);
-    });
+    return MediaSettingsLayout(
+      title: _accountLabel('Server administration', 'Administration serveur'),
+      sections: sections,
+      selected: _adminSection,
+      onSelected: _selectAdminSection,
+      content: content,
+      showSectionTitle: false,
+    );
   }
+
+  Widget _notificationPreferences(ThemeData theme) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text(_accountLabel('Notification preferences are not yet supported by the server.',
+        'Les préférences de notification ne sont pas encore prises en charge par le serveur.'),
+        style: theme.textTheme.bodyMedium),
+      const SizedBox(height: MediaDesign.space5),
+      for (final option in [
+        (_accountLabel('New episodes', 'Nouveaux épisodes'), Icons.tv),
+        (_accountLabel('New seasons', 'Nouvelles saisons'), Icons.video_library_outlined),
+        (_accountLabel('Requested title available', 'Contenu demandé disponible'), Icons.movie_outlined),
+        (_accountLabel('Download completed', 'Téléchargement terminé'), Icons.download_outlined),
+        (_accountLabel('Security alerts', 'Alertes de sécurité'), Icons.shield_outlined),
+      ])
+        ListTile(leading: Icon(option.$2), title: Text(option.$1),
+          trailing: const Switch(value: false, onChanged: null), enabled: false),
+    ],
+  );
+
+  Widget _notifications(ThemeData theme) => ListView(
+    padding: const EdgeInsets.all(MediaDesign.space6),
+    children: [
+      Text(_accountLabel('Notifications', 'Notifications'), style: theme.textTheme.headlineMedium),
+      const SizedBox(height: MediaDesign.space7),
+      Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Column(children: [
+          Icon(Icons.notifications_none, size: 56, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(height: MediaDesign.space5),
+          Text(_accountLabel('Notification service unavailable', 'Service de notifications indisponible'),
+            style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
+          const SizedBox(height: MediaDesign.space3),
+          Text(_accountLabel('New episodes, seasons and requested media will appear here when the server supports notifications.',
+            'Les nouveaux épisodes, saisons et contenus demandés apparaîtront ici lorsque le serveur prendra en charge les notifications.'),
+            textAlign: TextAlign.center, style: theme.textTheme.bodyMedium),
+          const SizedBox(height: MediaDesign.space5),
+          OutlinedButton(onPressed: () {
+            setState(() => _accountSection = 6);
+            _openArea(1);
+          }, child: Text(_accountLabel('Notification settings', 'Réglages des notifications'))),
+        ]),
+      )),
+    ],
+  );
 
   Widget _navigation({required bool vertical}) {
     final entries = [
-      (0, 'Streaming', Icons.play_circle_outline),
-      (1, 'Account settings', Icons.person_outline),
-      if (_authorized) (2, 'Server administration', Icons.dns_outlined),
+      (0, _accountLabel('Media', 'Médias'), Icons.play_circle_outline),
+      (5, _accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
+      (1, _accountLabel('Account', 'Compte'), Icons.person_outline),
     ];
     final children = [
       for (final entry in entries)
         Padding(
-          padding: const EdgeInsets.all(4),
-          child: TextButton.icon(
-            icon: Icon(entry.$3, size: 20),
-            label: Text(entry.$2),
-            style: TextButton.styleFrom(
-              foregroundColor: _tab == entry.$1
-                  ? Theme.of(context).colorScheme.primary
-                  : Theme.of(context).colorScheme.onSurface,
+          padding: const EdgeInsets.all(MediaDesign.space2),
+          child: Semantics(
+            selected: _tab == entry.$1,
+            child: TextButton.icon(
+              icon: Icon(entry.$3, size: 20),
+              label: Text(entry.$2),
+              style: TextButton.styleFrom(
+                foregroundColor: _tab == entry.$1
+                    ? Theme.of(context).colorScheme.primary
+                    : Theme.of(context).colorScheme.onSurface,
+              ),
+              onPressed: () => _openArea(entry.$1),
             ),
-            onPressed: () {
-              setState(() => _tab = entry.$1);
-              if (entry.$1 == 1) {
-                _loadOwnProfiles();
-                if (_accountSection == 5) _loadOwnSessions();
-              }
-              if (entry.$1 == 2 && _adminSection == 4) _loadAccounts();
-            },
           ),
         ),
     ];
@@ -1167,7 +1609,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = MediaDesign.components(_appearance.theme(Theme.of(context)));
+    final theme = MediaDesign.components(_appearance.theme(Theme.of(context)),
+      controlRadius: _appearance.radius);
     return Theme(
       data: theme,
       child: Builder(builder: (context) {
@@ -1178,10 +1621,23 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         final page = switch (_tab) {
           1 => _account(theme),
           2 when _authorized => _administration(theme),
+          4 => _notifications(theme),
+          5 => ListView(
+            padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
+            children: [LibrariesPanel(
+              key: const ValueKey('profile-libraries'),
+              transport: widget.transport, session: widget.session, unlock: widget.unlock,
+              language: _appearance.string('default_language', 'en'),
+            )],
+          ),
           _ => _streaming(theme, sidebar: placement == 'left'),
         };
         return Scaffold(
           appBar: AppBar(
+            leading: _tab == 0 ? null : IconButton(
+              tooltip: _accountLabel('Back to media', 'Retour aux médias'),
+              onPressed: () => _openArea(0), icon: const Icon(Icons.arrow_back)),
+            automaticallyImplyLeading: false,
             toolbarHeight: (_appearance.logoHeight + 16).clamp(64.0, 76.0).toDouble(),
             titleSpacing: MediaDesign.space5,
             title: Row(children: [
@@ -1206,7 +1662,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
                           hintText: _appearance.string('default_language', 'en') == 'fr'
-                            ? 'Rechercher un titre…' : 'Search titles…',
+                            ? 'Rechercher films et séries…' : 'Search movies and series…',
                           prefixIcon: const Icon(Icons.search, size: 20),
                           counterText: '',
                           suffixIcon: ValueListenableBuilder<TextEditingValue>(
@@ -1224,51 +1680,53 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               ],
             ]),
             actions: [
+              if (_tab == 0) IconButton(
+                tooltip: _accountLabel('Notifications', 'Notifications'),
+                icon: const Icon(Icons.notifications_none),
+                onPressed: () => _openArea(4),
+              ),
               PopupMenuButton<int>(
-                tooltip: widget.profileName,
+                tooltip: _activeProfileName,
                 enabled: !_signingOut,
-                onSelected: (value) {
-                  if (value == 0) { setState(() => _tab = 0); }
-                  if (value == 1) { setState(() => _tab = 1); _loadOwnProfiles();
-          if (_accountSection == 5) _loadOwnSessions(); }
-                  if (value == 2 && _authorized) {
-                    setState(() => _tab = 2);
-                    if (_adminSection == 4) _loadAccounts();
-                  }
-                  if (value == 3) widget.onLock();
-                },
+                onSelected: _openArea,
                 itemBuilder: (_) => [
-                  PopupMenuItem<int>(enabled: false, child: Text(widget.profileName)),
+                  PopupMenuItem<int>(enabled: false, child: Row(children: [
+                    _activeAvatar(theme, size: 32),
+                    const SizedBox(width: MediaDesign.space3),
+                    Expanded(child: Text(_activeProfileName)),
+                  ])),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(value: 0, child: Text('Streaming')),
-                  const PopupMenuItem(value: 1, child: Text('Account settings')),
-                  if (_authorized) const PopupMenuItem(value: 2, child: Text('Server administration')),
+                  PopupMenuItem(value: 0, child: Text(_accountLabel('Media', 'Médias'))),
+                  PopupMenuItem(value: 1, child: Text(_accountLabel('Account settings', 'Réglages du compte'))),
+                  if (_authorized) PopupMenuItem(value: 2,
+                    child: Text(_accountLabel('Server administration', 'Administration serveur'))),
                   const PopupMenuDivider(),
-                  const PopupMenuItem(value: 3, child: Text('Switch profile')),
+                  PopupMenuItem(value: 3, child: Text(_accountLabel('Switch profile', 'Changer de profil'))),
                 ],
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: MediaDesign.space5),
-                  child: CircleAvatar(
-                    backgroundColor: theme.colorScheme.primary,
-                    foregroundColor: theme.colorScheme.onPrimary,
-                    child: Text(widget.profileName.trim().isEmpty ? '?' :
-                      widget.profileName.trim().characters.first.toUpperCase()),
-                  ),
+                  child: _activeAvatar(theme),
                 ),
               ),
             ],
           ),
-          body: placement == 'left' && _tab == 0
+          body: Stack(fit: StackFit.expand, children: [
+            if (_background != null)
+              IgnorePointer(child: Opacity(opacity: 0.12, child: Image.memory(
+                _background!, fit: BoxFit.cover, errorBuilder: (context, error, stackTrace) => const SizedBox.shrink()))),
+            placement == 'left' && (_tab == 0 || _tab == 5)
             ? Row(children: [
                 SizedBox(width: _compactSidebar ? 72 : 224, child: _desktopSidebar(theme)),
                 const VerticalDivider(width: 1),
                 Expanded(child: page),
               ])
             : Column(children: [
-                if (placement != 'bottom' && _tab == 0) _navigation(vertical: false),
+                if (placement != 'bottom' && (_tab == 0 || _tab == 5)) _navigation(vertical: false),
                 Expanded(child: page),
-                if (placement == 'bottom') SafeArea(top: false, child: _navigation(vertical: false)),
+                if (placement == 'bottom' && _tab != 2)
+                  SafeArea(top: false, child: _navigation(vertical: false)),
               ]),
+          ]),
         );
       }),
     );

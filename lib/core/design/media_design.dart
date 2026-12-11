@@ -9,7 +9,7 @@ abstract final class MediaDesign {
   static const space5 = 16.0;
   static const space6 = 24.0;
   static const space7 = 32.0;
-  static const radius = 10.0;
+  static const radius = 12.0;
   static const desktop = 760.0;
   static const controlHeight = 44.0;
   static const posterWidth = 136.0;
@@ -18,29 +18,46 @@ abstract final class MediaDesign {
   static const episodeRatio = 16 / 9;
 
   static double pageInset(double width) => width >= desktop ? space6 : space5;
-  static double homeHero(double width, double height) =>
-      (width * .34).clamp(240.0, (height * .40).clamp(240.0, 360.0)).toDouble();
+  static double homeHero(double width, double height, {String size = 'medium'}) {
+    final base = (width * .34)
+      .clamp(240.0, (height * .40).clamp(240.0, 360.0)).toDouble();
+    final factor = switch (size) {
+      'small' => .8,
+      'large' => 1.2,
+      _ => 1.0,
+    };
+    return (base * factor).clamp(200.0, 432.0).toDouble();
+  }
   static Duration motion(BuildContext context) => MediaQuery.disableAnimationsOf(context)
       ? Duration.zero : const Duration(milliseconds: 180);
 
-  static ThemeData components(ThemeData theme) {
+  static BorderRadius panelCorners(ThemeData theme) {
+    final shape = theme.cardTheme.shape;
+    return shape is RoundedRectangleBorder
+      ? shape.borderRadius.resolve(TextDirection.ltr)
+      : BorderRadius.circular(radius);
+  }
+
+  static ThemeData components(ThemeData theme, {double? controlRadius}) {
     final colors = theme.colorScheme;
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+    final controlCorners = BorderRadius.circular(controlRadius ?? radius);
+    final shape = RoundedRectangleBorder(borderRadius: panelCorners(theme));
     return theme.copyWith(
       inputDecorationTheme: InputDecorationTheme(
         filled: true, fillColor: colors.surfaceContainerHigh,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: space5, vertical: space4),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+        border: OutlineInputBorder(borderRadius: controlCorners,
           borderSide: BorderSide(color: colors.outlineVariant)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(radius),
+        enabledBorder: OutlineInputBorder(borderRadius: controlCorners,
           borderSide: BorderSide(color: colors.outlineVariant)),
       ),
       dialogTheme: DialogThemeData(shape: shape, backgroundColor: colors.surface),
       popupMenuTheme: PopupMenuThemeData(shape: shape, color: colors.surface),
       tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 900),
         decoration: BoxDecoration(color: colors.inverseSurface,
-          borderRadius: BorderRadius.circular(radius)),
+          borderRadius: controlCorners),
         textStyle: TextStyle(color: colors.onInverseSurface),
       ),
       dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1),
@@ -72,8 +89,7 @@ class MediaAction extends StatelessWidget {
         : OutlinedButton.icon(onPressed: enabled ? onPressed : null,
             icon: Icon(icon, size: 18), label: Text(label));
     if (enabled || reason == null) return button;
-    return Tooltip(message: reason!, child: Semantics(
-      enabled: false, hint: reason, child: button));
+    return Semantics(enabled: false, hint: reason, child: button);
   }
 }
 
@@ -110,4 +126,104 @@ class MediaStatus extends StatelessWidget {
       if (retry != null) TextButton(onPressed: retry, child: Text(MaterialLocalizations.of(context).okButtonLabel)),
     ]),
   );
+}
+
+/// Common shell for personal settings and server administration. The caller
+/// supplies the allowed destinations and their handlers; this widget does not
+/// grant access or apply its own theme.
+class MediaSettingsLayout extends StatelessWidget {
+  const MediaSettingsLayout({
+    super.key,
+    required this.title,
+    required this.sections,
+    required this.selected,
+    required this.onSelected,
+    required this.content,
+    this.showSectionTitle = true,
+  });
+
+  final String title;
+  final List<(String, IconData)> sections;
+  final int selected;
+  final ValueChanged<int> onSelected;
+  final Widget content;
+  final bool showSectionTitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= MediaDesign.desktop;
+      final panel = ListView(
+        padding: EdgeInsets.all(MediaDesign.pageInset(constraints.maxWidth)),
+        children: [
+          if (!wide) ...[
+            Text(title, style: theme.textTheme.titleLarge),
+            const SizedBox(height: MediaDesign.space4),
+            DropdownButton<int>(
+              value: selected,
+              isExpanded: true,
+              items: [
+                for (var index = 0; index < sections.length; index++)
+                  DropdownMenuItem(
+                    value: index,
+                    child: Text(sections[index].$1),
+                  ),
+              ],
+              onChanged: (index) {
+                if (index != null) onSelected(index);
+              },
+            ),
+            const SizedBox(height: MediaDesign.space5),
+          ],
+          if (showSectionTitle) ...[
+            Text(sections[selected].$1, style: theme.textTheme.headlineSmall),
+            const SizedBox(height: MediaDesign.space6),
+          ],
+          Align(
+            alignment: Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: SizedBox(width: double.infinity, child: content),
+            ),
+          ),
+        ],
+      );
+      if (!wide) return panel;
+      return Row(children: [
+        SizedBox(
+          width: 224,
+          child: Material(
+            color: colors.surface,
+            child: ListView(
+              padding: const EdgeInsets.all(MediaDesign.space4),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(MediaDesign.space4),
+                  child: Text(title, style: theme.textTheme.titleMedium),
+                ),
+                for (var index = 0; index < sections.length; index++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: MediaDesign.space2),
+                    child: ListTile(
+                      selected: index == selected,
+                      selectedTileColor: colors.primary.withValues(alpha: .12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: MediaDesign.panelCorners(theme),
+                      ),
+                      leading: Icon(sections[index].$2),
+                      title: Text(sections[index].$1),
+                      onTap: () => onSelected(index),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const VerticalDivider(width: 1),
+        Expanded(child: panel),
+      ]);
+    });
+  }
 }
