@@ -710,11 +710,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (data['status'] == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
         });
       } else {
-        setState(() => _cinemaError = status == 409
-          ? _label('No matching library folder or compatible quality/language profile. Check Downloads settings.',
-            'Aucun dossier de bibliothèque correspondant ou profil qualité/langue compatible. Vérifiez les réglages Téléchargements.')
-          : _label('Request not confirmed. Check the service and its existing titles before retrying.',
-            'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
+        final problem = data is Map<Object?, Object?> ? data['title'] : null;
+        setState(() => _cinemaError = switch (problem) {
+          'Acquisition root mismatch' => _label('No service root matches an enabled library. Check the storage mapping.', 'Aucun dossier racine du service ne correspond à une bibliothèque active. Vérifiez les montages de stockage.'),
+          'Acquisition profile unavailable' => _label('No compatible quality and language profile is available.', 'Aucun profil qualité et langue compatible n’est disponible.'),
+          'Acquisition profile creation unconfirmed' => _label('Dedicated language profile creation was not confirmed. Check the integration before retrying.', 'La création du profil de langue dédié n’a pas été confirmée. Vérifiez l’intégration avant de réessayer.'),
+          _ => status == 409
+            ? _label('No matching library folder or compatible quality/language profile. Check Downloads settings.', 'Aucun dossier de bibliothèque correspondant ou profil qualité/langue compatible. Vérifiez les réglages Téléchargements.')
+            : _label('Request not confirmed. Check the service and its existing titles before retrying.', 'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'),
+        });
       }
     } catch (_) {
       if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
