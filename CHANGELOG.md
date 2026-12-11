@@ -8,6 +8,8 @@ Every pull request that changes behavior, screens, supported platforms or depend
 
 ## [Unreleased]
 
+- Configure, test and remove acquisition service connections and qBittorrent from the administrator UI.
+
 ### Fixed
 
 - Make acquisition integration cards actionable and explain the required server-side connection configuration.
