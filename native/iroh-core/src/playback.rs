@@ -118,6 +118,8 @@ struct Bridge {
     subtitles: bool,
     adaptive: bool,
     hevc: bool,
+    #[cfg(debug_assertions)]
+    diagnostic_count: std::sync::atomic::AtomicUsize,
 }
 pub struct Playback {
     pub id: String,
@@ -171,6 +173,8 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     let bridge = Arc::new(Bridge {
         endpoint: client.endpoint.clone(), address: client.address.clone(), id: id.clone(),
         token, nonce: nonce.to_owned(), host: host.clone(), direct, subtitles, adaptive, hevc,
+        #[cfg(debug_assertions)]
+        diagnostic_count: std::sync::atomic::AtomicUsize::new(0),
     });
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
@@ -183,8 +187,17 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
                         let service = service_fn(move |req| {
                             let bridge = bridge.clone();
                             async move {
+                                #[cfg(debug_assertions)]
+                                let diagnostic = bridge.diagnostic_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 16;
+                                #[cfg(debug_assertions)]
+                                let kind = if req.method() == Method::HEAD { "HEAD" }
+                                    else if req.headers().contains_key(header::RANGE) { "range" } else { "GET" };
                                 let result = forward(req, bridge).await
                                     .unwrap_or_else(|_| empty(StatusCode::BAD_GATEWAY));
+                                #[cfg(debug_assertions)]
+                                if diagnostic {
+                                    eprintln!("Lartheca bridge: {} HTTP {}", kind, result.status().as_u16());
+                                }
                                 Ok::<_, Infallible>(result)
                             }
                         });
