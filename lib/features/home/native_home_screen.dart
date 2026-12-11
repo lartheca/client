@@ -84,6 +84,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _savingLanguage = false;
   String? _languageMessage;
   static const _languages = {'en': 'English', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語'};
+  String _personalLanguage = '';
+  bool _profileLanguageReady = false;
+  bool _savingPersonalLanguage = false;
+  String? _personalLanguageMessage;
+  Set<String>? _libraryTypes;
+  bool _loadingLibraryTypes = false;
+  String get _effectiveLanguage => _personalLanguage.isNotEmpty ? _personalLanguage : _appearance.string('default_language', 'en');
+  bool get _hasMovies => _libraryTypes?.contains('movies') == true;
+  bool get _hasSeries => _libraryTypes?.contains('series') == true;
   int _universe = 0;
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
@@ -116,7 +125,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _loadDevices();
     _loadAppearance();
     _loadOwnProfiles();
-    _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
+    _loadPersonalLanguage();
+    _loadLibraryTypes();
+    _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      _loadAppearance();
+      _loadLibraryTypes();
+    });
   }
 
   @override
@@ -126,6 +140,68 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _globalSearch.removeListener(_onSearchChanged);
     _globalSearch.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadPersonalLanguage() async {
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/language',
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (!mounted || result['status'] != 200 || body is! Map) return;
+      final language = body['language'];
+      if (language is String && (language.isEmpty || _languages.containsKey(language))) {
+        setState(() { _personalLanguage = language; _profileLanguageReady = true; });
+      }
+    } catch (_) {
+      // The server default remains the fallback.
+    }
+  }
+
+  Future<void> _savePersonalLanguage(String language) async {
+    if (_savingPersonalLanguage) return;
+    setState(() { _savingPersonalLanguage = true; _personalLanguageMessage = null; });
+    try {
+      final result = await widget.transport.request('PUT', '/api/v1/profile/language',
+        body: jsonEncode({'language': language}), session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      setState(() {
+        if (result['status'] == 204) {
+          _personalLanguage = language;
+        } else {
+          _personalLanguageMessage = _accountLabel('Unable to save language. Unlock your profile again if needed.',
+            'Impossible d’enregistrer la langue. Déverrouillez à nouveau votre profil si nécessaire.');
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _personalLanguageMessage = _accountLabel('Server unavailable.', 'Serveur indisponible.'));
+    } finally {
+      if (mounted) setState(() => _savingPersonalLanguage = false);
+    }
+  }
+
+  Future<void> _loadLibraryTypes() async {
+    if (_loadingLibraryTypes) return;
+    _loadingLibraryTypes = true;
+    Set<String>? types;
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/libraries',
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (result['status'] == 200 && body is List) {
+        types = body.whereType<Map>().where((row) => row['is_restricted'] != true)
+          .map((row) => row['media_type']).whereType<String>().toSet();
+      }
+    } catch (_) {
+      // Fail closed rather than showing a catalogue without a visible library.
+    } finally {
+      _loadingLibraryTypes = false;
+      if (mounted) {
+        setState(() {
+          _libraryTypes = types;
+          if ((_universe == 1 && !_hasMovies) || (_universe == 2 && !_hasSeries)) _universe = 0;
+        });
+      }
+    }
   }
 
   Future<void> _syncNativeBranding() async {
@@ -323,6 +399,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       return;
     }
     setState(() => _tab = value);
+    if (value == 0) _loadLibraryTypes();
     if (value == 1) {
       _loadOwnProfiles();
       if (_accountSection == 5) _loadOwnSessions();
@@ -334,7 +411,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   // capabilities must further restrict this list, not expand permissions.
   Iterable<int> get _visibleUniverses => _appearance.universeOrder
       .map(ServerAppearance.universeKeys.indexOf)
-      .where((index) => index >= 0 && index <= 2);
+      .where((index) => index == 0 || (index == 1 && _hasMovies) || (index == 2 && _hasSeries));
 
   Widget _streaming(ThemeData theme, {required bool sidebar}) => Stack(
     children: [
@@ -356,7 +433,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             builder: (context, value, _) {
               final query = value.text.trim();
               final searching = query.isNotEmpty;
-              final language = _appearance.string('default_language', 'en');
+              final language = _effectiveLanguage;
+              if (!_hasMovies && !_hasSeries) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (_loadingLibraryTypes) const LinearProgressIndicator(),
+                  Text(_accountLabel('No accessible movie or series library.', 'Aucune bibliothèque de films ou de séries accessible.')),
+                  TextButton(onPressed: () => _openArea(5), child: Text(_accountLabel('Libraries', 'Bibliothèques'))),
+                  TextButton(onPressed: _loadLibraryTypes, child: Text(_accountLabel('Refresh', 'Actualiser'))),
+                ]);
+              }
               // Only use the existing movie and series discovery capabilities.
               // Never infer access to other media or private libraries.
               if (searching || _universe == 0) {
@@ -368,11 +453,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       Text(_accountLabel('Search results', 'Résultats de recherche'),
                         style: theme.textTheme.headlineSmall),
                       const SizedBox(height: MediaDesign.space3),
-                      Text(_accountLabel('Movies and series', 'Films et séries'),
+                      Text(_hasMovies && _hasSeries ? _accountLabel('Movies and series', 'Films et séries') : _hasMovies ? _accountLabel('Movies', 'Films') : _accountLabel('Series', 'Séries'),
                         style: theme.textTheme.bodyMedium),
                       const SizedBox(height: MediaDesign.space6),
                     ],
-                    DiscoveryPanel(
+                    if (_hasMovies) DiscoveryPanel(
                       key: ValueKey('$mode-movie-$language'),
                       transport: widget.transport,
                       session: widget.session,
@@ -392,8 +477,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         : _accountLabel('Popular movies', 'Films populaires'),
                       onViewAll: searching ? null : () => _selectUniverse(1),
                     ),
-                    const SizedBox(height: MediaDesign.space6),
-                    DiscoveryPanel(
+                    if (!_hasMovies && !searching) PersonalizedHomePanel(
+                      transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                      language: language, onLibraries: () => _openArea(5)),
+                    if (_hasMovies && _hasSeries) const SizedBox(height: MediaDesign.space6),
+                    if (_hasSeries) DiscoveryPanel(
                       key: ValueKey('$mode-series-$language'),
                       transport: widget.transport,
                       session: widget.session,
@@ -952,7 +1040,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   String _accountLabel(String en, String fr) =>
-      _appearance.string('default_language', 'en') == 'fr' ? fr : en;
+      _effectiveLanguage == 'fr' ? fr : en;
 
   Widget _account(ThemeData theme) {
     final sections = [
@@ -1025,7 +1113,21 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         ListTile(leading: const Icon(Icons.language),
           title: Text(_accountLabel('Server default language', 'Langue par défaut du serveur')),
           subtitle: Text(_languages[_appearance.string('default_language', 'en')] ?? 'English')),
-        unavailable(_accountLabel('Personal language', 'Langue personnelle'), pending, Icons.translate),
+        ListTile(leading: const Icon(Icons.translate),
+          title: Text(_accountLabel('Personal language', 'Langue personnelle')),
+          subtitle: DropdownButton<String>(
+            value: _personalLanguage,
+            isExpanded: true,
+            items: [
+              DropdownMenuItem(value: '', child: Text(_accountLabel('Use server default', 'Utiliser la langue du serveur'))),
+              for (final entry in _languages.entries)
+                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+            ],
+            onChanged: !_profileLanguageReady || _savingPersonalLanguage ? null : (value) {
+              if (value != null) _savePersonalLanguage(value);
+            },
+          )),
+        if (_personalLanguageMessage != null) Text(_personalLanguageMessage!),
         unavailable(_accountLabel('Personal appearance', 'Apparence personnelle'), pending, Icons.palette_outlined),
         unavailable(_accountLabel('Home sections', 'Sections de l’accueil'), pending, Icons.dashboard_outlined),
         unavailable(_accountLabel('Watchlist', 'Liste à regarder'), pending, Icons.bookmark_border),
@@ -1661,8 +1763,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         maxLength: 100,
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
-                          hintText: _appearance.string('default_language', 'en') == 'fr'
-                            ? 'Rechercher films et séries…' : 'Search movies and series…',
+                          hintText: _hasMovies && _hasSeries ? _accountLabel('Search movies and series…', 'Rechercher films et séries…')
+                            : _hasSeries ? _accountLabel('Search series…', 'Rechercher des séries…')
+                            : _accountLabel('Search movies…', 'Rechercher des films…'),
                           prefixIcon: const Icon(Icons.search, size: 20),
                           counterText: '',
                           suffixIcon: ValueListenableBuilder<TextEditingValue>(
