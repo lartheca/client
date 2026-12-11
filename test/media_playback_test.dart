@@ -87,6 +87,16 @@ void main() {
       {'mode': 'hls', 'max_height': 720, 'video_codec': 'h264', 'adaptive': true,
        'max_bitrate_bps': 3000000, 'audio_stream_index': 3, 'subtitle_stream_index': 5,
        'start_position_ms': 120000});
+    expect(playbackOptions('adaptivehevc1080', bitrate: 6000000),
+      {'mode': 'hls', 'max_height': 1080, 'video_codec': 'hevc', 'adaptive': true,
+       'max_bitrate_bps': 6000000});
+    expect(playbackOptions('1080', subtitleIndex: 6, burnSubtitle: true),
+      {'mode': 'hls', 'max_height': 1080, 'video_codec': 'h264',
+       'subtitle_stream_index': 6, 'subtitle_mode': 'burn'});
+    expect(() => playbackOptions('adaptive720', subtitleIndex: 6, burnSubtitle: true), throwsArgumentError);
+    expect(() => playbackOptions('hevc720', subtitleIndex: 6, burnSubtitle: true, startMs: 1000), throwsArgumentError);
+    expect(() => playbackOptions('auto', subtitleIndex: 6, burnSubtitle: true), throwsArgumentError);
+    expect(() => playbackOptions('720', burnSubtitle: true), throwsArgumentError);
     expect(() => playbackOptions('adaptive720', bitrate: 800000), throwsArgumentError);
     expect(() => playbackOptions('direct_play', audioIndex: 3), throwsArgumentError);
     expect(() => playbackOptions('direct_stream', startMs: 1000), throwsArgumentError);
