@@ -371,10 +371,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         style: theme.textTheme.bodyMedium),
                       const SizedBox(height: MediaDesign.space6),
                     ],
-                    if (!searching)
-                      PersonalizedHomePanel(
-                        transport: widget.transport, session: widget.session, unlock: widget.unlock,
-                        language: language, onLibraries: () => _openArea(5)),
                     DiscoveryPanel(
                       key: ValueKey('$mode-movie-$language'),
                       transport: widget.transport,
@@ -384,6 +380,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       language: language,
                       searchController: _globalSearch,
                       showHero: !searching && _appearance.flag('show_hero', true),
+                      afterHero: searching ? null : PersonalizedHomePanel(
+                        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                        language: language, onLibraries: () => _openArea(5)),
                       heroHeight: _appearance.string('hero_height', 'medium'),
                       homeShelf: !searching,
                       groupedSearch: searching,
