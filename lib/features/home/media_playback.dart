@@ -91,6 +91,7 @@ class MediaPlayback extends StatefulWidget {
     required this.language,
     required this.allowed,
     this.nativeSupported,
+    this.discordAllowed = false,
     this.onBusyChanged,
   });
   final NativeTransport transport;
@@ -101,6 +102,7 @@ class MediaPlayback extends StatefulWidget {
   final String language;
   final bool allowed;
   final bool? nativeSupported;
+  final bool discordAllowed;
   final ValueChanged<bool>? onBusyChanged;
   @override
   State<MediaPlayback> createState() => _MediaPlaybackState();
@@ -264,6 +266,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         session: widget.session, unlock: widget.unlock,
         title: widget.title, language: widget.language,
         startMs: start, sourceDurationMs: _duration,
+        discordAllowed: widget.discordAllowed,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
