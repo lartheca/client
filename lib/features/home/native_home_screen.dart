@@ -1702,7 +1702,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               ),
             ],
           ),
-          body: placement == 'left' && (_tab == 0 || _tab == 5)
+          body: Stack(fit: StackFit.expand, children: [
+            if (_background != null)
+              IgnorePointer(child: Opacity(opacity: 0.12, child: Image.memory(
+                _background!, fit: BoxFit.cover, errorBuilder: (context, error, stackTrace) => const SizedBox.shrink()))),
+            placement == 'left' && (_tab == 0 || _tab == 5)
             ? Row(children: [
                 SizedBox(width: _compactSidebar ? 72 : 224, child: _desktopSidebar(theme)),
                 const VerticalDivider(width: 1),
@@ -1714,6 +1718,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                 if (placement == 'bottom' && _tab != 2)
                   SafeArea(top: false, child: _navigation(vertical: false)),
               ]),
+          ]),
         );
       }),
     );
