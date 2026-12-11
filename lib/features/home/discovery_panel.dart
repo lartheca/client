@@ -95,6 +95,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Future<Map<String, Object?>?>? _cinemaLocal;
   bool _cinemaBusy = false;
   String? _cinemaError;
+  String? _acquisitionMessage;
+  bool _acquisitionBusy = false;
   bool get _shelfMode => !_browseAll && (
     ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
@@ -640,6 +642,58 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     }
   }
 
+  Future<void> _requestAcquisition(Map<Object?, Object?> item) async {
+    if (_acquisitionBusy || _acquisitionMessage != null) return;
+    final id = item['tmdb_id'];
+    final kind = item['kind'] ?? widget.kind;
+    if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: Text(_label('Request content', 'Demander le contenu')),
+      content: Text(_label(
+        'Send this title to your configured acquisition service and start a search from authorized sources? Only continue if you have the right to obtain this content.',
+        'Envoyer ce titre au service d’acquisition configuré et lancer une recherche auprès de sources autorisées ? Continuez uniquement si vous avez le droit d’obtenir ce contenu.')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_label('Cancel', 'Annuler'))),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(_label('Confirm request', 'Confirmer la demande'))),
+      ],
+    ));
+    if (confirmed != true || !mounted || _acquisitionBusy) return;
+    setState(() { _acquisitionBusy = true; _cinemaError = null; });
+    try {
+      final result = await widget.transport.request('POST',
+        '/api/v1/acquisition/'+kind.toString()+'/'+id.toString(),
+        session: widget.session, unlock: widget.unlock,
+        body: jsonEncode({'authorized': true}));
+      if (!mounted) return;
+      final data = result['body'];
+      final status = result['status'];
+      if ((status == 200 || status == 201) && data is Map) {
+        final message = switch (data['status']) {
+          'submitted' => _label('Request accepted by the acquisition service. Download completion is not yet confirmed.',
+            'Demande acceptée par le service d’acquisition. Le téléchargement n’est pas encore confirmé.'),
+          'already_managed' => _label('This title is already managed by the acquisition service.',
+            'Ce titre est déjà géré par le service d’acquisition.'),
+          'already_available' => _label('This title is already available in your library.',
+            'Ce titre est déjà disponible dans votre bibliothèque.'),
+          _ => null,
+        };
+        setState(() {
+          _acquisitionMessage = message;
+          if (message == null) _cinemaError = _label('Unconfirmed request result.', 'Résultat de la demande non confirmé.');
+          if (data['status'] == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
+        });
+      } else {
+        setState(() => _cinemaError = _label(
+          'Request not confirmed. Check the service and its existing titles before retrying.',
+          'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
+    } finally {
+      if (mounted) setState(() => _acquisitionBusy = false);
+    }
+  }
+
   Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
     future: _cinemaLocal, builder: (context, snapshot) {
       final local = snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
@@ -666,12 +720,17 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               } catch (_) {}
               if (mounted) setState(() => _cinemaError = _label('Unable to open trailer.', 'Impossible d’ouvrir la bande-annonce.'));
             }),
+          MediaAction(label: _label('Request title', 'Demander le contenu'), icon: Icons.playlist_add,
+            state: snapshot.connectionState == ConnectionState.done && local == null &&
+              details['can_request'] == true && !_acquisitionBusy && _acquisitionMessage == null
+                ? MediaActionState.available : MediaActionState.notImplemented,
+            onPressed: () => _requestAcquisition(item)),
           for (final action in [
             (_label('My list', 'Ma liste'), Icons.add),
             (_label('Favorites', 'Favoris'), Icons.favorite_border),
             (_label('Download', 'Télécharger'), Icons.download_outlined),
             ('Collection', Icons.collections_bookmark_outlined),
-            (_label('Request title', 'Demander le contenu'), Icons.playlist_add),
+
             (_label('Mark watched', 'Marquer comme regardé'), Icons.check),
           ]) MediaAction(label: action.$1, icon: action.$2, state: MediaActionState.notImplemented),
         ]),
@@ -682,6 +741,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           Text(_label('Available in your library · Original quality', 'Disponible dans votre bibliothèque · Qualité originale'))
         else
           Text(_label('No playable local copy available.', 'Aucune copie locale accessible à la lecture.')),
+        if (_acquisitionBusy) const LinearProgressIndicator(),
+        if (_acquisitionMessage != null) Text(_acquisitionMessage!),
         if (_cinemaError != null) Text(_cinemaError!),
       ]);
     });
