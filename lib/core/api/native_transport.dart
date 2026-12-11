@@ -13,9 +13,9 @@ class NativeTransport {
     await _channel.invokeMethod<void>('applyBranding', {'name': name, 'logo': logo});
   }
 
-  Future<bool> openTrailer(String key) async {
+  Future<bool> openTrailer(String key, {String language = 'en'}) async {
     if (!RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(key)) return false;
-    return await _channel.invokeMethod<bool>('openTrailer', {'key': key}) ?? false;
+    return await _channel.invokeMethod<bool>('openTrailer', {'key': key, 'language': language}) ?? false;
   }
 
   Future<Uint8List?> pickAppearanceImage() =>
