@@ -385,7 +385,11 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       final result = await _request(method, path, body);
       if (!mounted) return;
       if (result['status'] != expected) {
-        setState(() => _message = _failure(result['status']));
+        final problem = result['body'];
+        setState(() => _message = problem is Map && problem['title'] == 'Invalid library folders'
+          ? _t('Use an existing folder inside the server media root (for example movies), without symbolic links.',
+              'Utilisez un dossier existant dans la racine média du serveur (par exemple movies), sans lien symbolique.')
+          : _failure(result['status']));
         return;
       }
       if (remove) _back();
@@ -668,14 +672,14 @@ class _LibraryEditorState extends State<_LibraryEditor> {
           const SizedBox(height: MediaDesign.space4),
           TextFormField(controller: _paths, minLines: 3, maxLines: 6,
             decoration: InputDecoration(labelText: _t('Server folders', 'Dossiers du serveur'),
-              hintText: '/media/films',
-              helperText: _t('One absolute server path per line.', 'Un chemin absolu du serveur par ligne.'),
+              hintText: 'movies',
+              helperText: _t('One folder per line, relative to the media root or an absolute server path.', 'Un dossier par ligne, relatif à la racine média ou chemin absolu du serveur.'),
               helperMaxLines: 2),
             validator: (_) {
               final roots = _roots;
               if (roots.isEmpty || roots.length > 16 || roots.toSet().length != roots.length ||
-                  roots.any((p) => !p.startsWith('/') || p.length > 1024)) {
-                return _t('Enter 1–16 distinct absolute paths.', 'Saisissez 1 à 16 chemins absolus distincts.');
+                  roots.any((p) => p.length > 1024 || p.split('/').contains('..'))) {
+                return _t('Enter 1–16 distinct folder paths.', 'Saisissez 1 à 16 chemins de dossiers distincts.');
               }
               if (edit && (widget.library!['paths'] is List) &&
                   (widget.library!['paths'] as List).any((p) => !roots.contains(p))) {
