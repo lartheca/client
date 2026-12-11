@@ -8,7 +8,6 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/api/native_transport.dart';
-import '../../core/integrations/discord_profile_presence.dart';
 import 'playback_controls.dart';
 
 /// Accept only the private, per-playback endpoint issued by the native core.
@@ -140,8 +139,6 @@ Future<Map<String, Object?>> presentMediaPlayback({
   required String language,
   required int startMs,
   int? sourceDurationMs,
-  bool discordAllowed = false,
-  DiscordProfilePresence? discordPresence,
 }) async {
   final automatic = options['mode'] == 'auto';
   var requested = Map<String, Object?>.of(options);
@@ -210,7 +207,6 @@ Future<Map<String, Object?>> presentMediaPlayback({
           transport: transport, itemId: itemId, session: session, unlock: unlock,
           sourceOffsetMs: offset, clientStartMs: offset > 0 ? 0 : startMs,
           sourceDurationMs: sourceDurationMs,
-          discordAllowed: discordAllowed, discordPresence: discordPresence,
         ));
       PlaybackOutcome? outcome;
       try {
@@ -263,8 +259,6 @@ class PlaybackScreen extends StatefulWidget {
     required this.transport, required this.itemId, required this.session,
     required this.unlock, required this.sourceOffsetMs, required this.clientStartMs,
     required this.sourceDurationMs,
-    this.discordAllowed = false,
-    this.discordPresence,
   });
   final PlaybackResources resources;
   final Uri url;
@@ -281,8 +275,6 @@ class PlaybackScreen extends StatefulWidget {
   final int sourceOffsetMs;
   final int clientStartMs;
   final int? sourceDurationMs;
-  final bool discordAllowed;
-  final DiscordProfilePresence? discordPresence;
 
   @override
   State<PlaybackScreen> createState() => _PlaybackScreenState();
@@ -296,7 +288,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Timer? _progressTimer;
   Timer? _performanceTimer;
   bool _samplingPerformance = false;
-  final Object _discordOwner = Object();
   Timer? _startupErrorTimer;
   int _nativeLogCount = 0;
   bool _buffering = false;
@@ -332,7 +323,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   @override
   void initState() {
     super.initState();
-    widget.discordPresence?.attach(_discordOwner, _discordActivity);
     _initialize();
   }
 
@@ -407,13 +397,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
             'Avertissement de lecture. Fermez puis reprenez si la lecture s’arrête.'));
         }
       }));
-      for (final stream in <Stream<dynamic>>[player.stream.playing, player.stream.rate, player.stream.completed]) {
-        _subscriptions.add(stream.listen((_) { widget.discordPresence?.refresh(); }));
-      }
       _subscriptions.add(player.stream.buffering.listen((value) {
         if (!mounted || _closing || _buffering == value) return;
         setState(() => _buffering = value);
-        widget.discordPresence?.refresh();
         if (kDebugMode) debugPrint('Lartheca playback: buffering '+value.toString());
       }));
       _subscriptions.add(player.stream.videoParams.listen((params) {
@@ -475,7 +461,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           _startupTimer?.cancel();
           _startupErrorTimer?.cancel();
           setState(() { _started = true; _notice = null; });
-          widget.discordPresence?.refresh();
           if (player.platform is NativePlayer) {
             unawaited(_samplePerformance(player));
             _performanceTimer ??= Timer.periodic(const Duration(seconds: 10), (_) {
@@ -525,7 +510,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     if (_failed || _closing) return;
     _failed = true;
     _diagnostic = diagnostic;
-    widget.discordPresence?.refresh();
     _startupErrorTimer?.cancel();
     debugPrint('Lartheca playback: '+widget.mode+': '+diagnostic);
     _startupTimer?.cancel();
@@ -573,22 +557,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     }
   }
 
-  Map<String, Object?>? _discordActivity(bool shareTitle, bool shareProgress, bool french) {
-    // A non-public or unknown media must not publish even its activity type.
-    if (!widget.discordAllowed) return null;
-    final player = _player;
-    if (_closing || _failed || !_started || player == null) return discordBrowsingActivity(french);
-    final state = player.state;
-    if (state.completed) return discordBrowsingActivity(french);
-    return discordMediaActivity(kind: DiscordMediaKind.video,
-      playing: state.playing && !state.buffering,
-      shareTitle: shareTitle, title: widget.title,
-      shareProgress: shareProgress,
-      positionMs: widget.sourceOffsetMs + state.position.inMilliseconds,
-      durationMs: widget.sourceDurationMs ?? (widget.sourceOffsetMs + state.duration.inMilliseconds),
-      rate: state.rate, french: french, now: DateTime.now());
-  }
-
   Future<void> _toggleFloating() async {
     if (_closing || _windowChanging || !Platform.isMacOS) return;
     _windowChanging = true;
@@ -629,7 +597,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
     }
     if (_started && _opened && _observedProgress) await _save(force: true);
-    widget.discordPresence?.detach(_discordOwner);
     await _restoreWindow();
     // The route owner waits for route.completed before disposing native
     // resources, so Video never sees a disposed controller during animation.
@@ -647,7 +614,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _performanceTimer?.cancel();
     for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
     _subscriptions.clear();
-    widget.discordPresence?.detach(_discordOwner);
     if (_floating || _windowChanging) unawaited(_restoreWindow());
     _player = null;
     _controller = null;
@@ -694,11 +660,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     icon: const Icon(Icons.more_vert),
     tooltip: _t('Playback options', 'Options de lecture'),
     onSelected: (value) {
-      if (value == 'discord-off') {
-        final rpc = widget.discordPresence;
-        if (rpc != null) rpc.configure(enabled: false, shareTitle: rpc.shareTitle,
-          shareProgress: rpc.shareProgress, french: rpc.french);
-      } else if (value == 'audio') {
+      if (value == 'audio') {
         showDialog<void>(context: context, builder: (context) => SimpleDialog(
           title: Text(_t('Audio output', 'Sortie audio')),
           children: [
@@ -743,8 +705,6 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       }
     },
     itemBuilder: (_) => [
-      if (widget.discordPresence?.enabled == true)
-        PopupMenuItem(value: 'discord-off', child: Text(_t('Disable Discord activity', 'Désactiver l’activité Discord'))),
       PopupMenuItem(value: 'audio', child: Text(_t('Audio output', 'Sortie audio'))),
       PopupMenuItem(value: 'info', child: Text(_t('Playback information', 'Informations de lecture'))),
       if (player.platform is NativePlayer) ...[
