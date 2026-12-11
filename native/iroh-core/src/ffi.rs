@@ -8,6 +8,7 @@ use crate::Client;
 pub struct Handle {
     runtime: tokio::runtime::Runtime,
     client: Client,
+    playback: Option<crate::playback::Playback>,
 }
 
 unsafe fn string<'a>(p: *const c_char) -> anyhow::Result<&'a str> {
@@ -44,7 +45,7 @@ pub unsafe extern "C" fn lartheca_connect(ticket: *const c_char, key: *const u8)
             .enable_all()
             .build()?;
         let client = runtime.block_on(Client::connect(ticket, bytes))?;
-        Ok(Box::into_raw(Box::new(Handle { runtime, client })))
+        Ok(Box::into_raw(Box::new(Handle { runtime, client, playback: None })))
     }))
     .ok()
     .and_then(Result::ok)
@@ -116,13 +117,49 @@ pub unsafe extern "C" fn lartheca_redeem(
     })
 }
 
+/// Start an authorized playback session and return only the private local URL.
+/// # Safety
+/// All arguments are valid C strings; handle is live and exclusively borrowed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lartheca_playback_start(
+    handle: *mut Handle, item: *const c_char, options: *const c_char,
+    session: *const c_char, unlock: *const c_char, nonce: *const c_char,
+) -> *mut c_char {
+    response(|| {
+        let h = unsafe { handle.as_mut() }.ok_or_else(|| anyhow::anyhow!("missing handle"))?;
+        if let Some(old) = h.playback.take() {
+            h.runtime.block_on(old.stop(&h.client));
+        }
+        let (result, playback) = h.runtime.block_on(crate::playback::start(
+            &h.client, unsafe { string(item) }?, unsafe { string(options) }?,
+            unsafe { string(session) }?, unsafe { string(unlock) }?, unsafe { string(nonce) }?,
+        ))?;
+        h.playback = playback;
+        Ok(result)
+    })
+}
+
+/// # Safety
+/// Handle is live and exclusively borrowed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lartheca_playback_stop(handle: *mut Handle) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(h) = unsafe { handle.as_mut() } {
+            if let Some(playback) = h.playback.take() {
+                h.runtime.block_on(playback.stop(&h.client));
+            }
+        }
+    }));
+}
+
 /// # Safety
 /// Handle must be live and exclusively owned, or null. Never reuse it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lartheca_disconnect(handle: *mut Handle) {
     if !handle.is_null() {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            let Handle { runtime, client } = *unsafe { Box::from_raw(handle) };
+            let Handle { runtime, client, playback } = *unsafe { Box::from_raw(handle) };
+            if let Some(playback) = playback { runtime.block_on(playback.stop(&client)); }
             runtime.block_on(client.close());
         }));
     }
