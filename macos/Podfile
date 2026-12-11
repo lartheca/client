@@ -1,0 +1,61 @@
+platform :osx, '12.0'
+
+ENV['COCOAPODS_DISABLE_STATS'] = 'true'
+
+project 'Runner', {
+  'Debug' => :debug,
+  'Profile' => :release,
+  'Release' => :release,
+}
+
+def flutter_root
+  generated = File.expand_path(File.join('Flutter', 'ephemeral', 'Flutter-Generated.xcconfig'), __dir__)
+  unless File.exist?(generated)
+    raise "#{generated} must exist. Run flutter pub get first."
+  end
+  File.foreach(generated) do |line|
+    match = line.match(/^FLUTTER_ROOT=(.*)$/)
+    return match[1].strip if match
+  end
+  raise "FLUTTER_ROOT not found in #{generated}. Regenerate the Flutter configuration."
+end
+
+require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelper'), flutter_root)
+require_relative '../tool/macos_pod_definitions'
+
+flutter_macos_podfile_setup
+
+target 'Runner' do
+  use_frameworks!
+  flutter_install_all_macos_pods File.dirname(File.realpath(__FILE__))
+  target 'RunnerTests' do
+    inherit! :search_paths
+  end
+end
+
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    flutter_additional_macos_build_settings(target)
+    next unless target.name == 'media_kit_video'
+
+    target.build_configurations.each do |configuration|
+      # Normalize only the plugin's inherited preprocessor definitions. Keep
+      # DEBUG, POD_CONFIGURATION_DEBUG and all other warning settings intact.
+      setting = 'GCC_PREPROCESSOR_DEFINITIONS'
+      value = configuration.build_settings[setting]
+      if value.is_a?(Array)
+        configuration.build_settings[setting] = normalize_macos_pod_definition_tokens(value)
+      elsif value.is_a?(String)
+        configuration.build_settings[setting] = normalize_macos_pod_definition_value(value)
+      end
+      reference = configuration.base_configuration_reference
+      next unless reference
+      path = reference.real_path
+      next unless File.file?(path)
+
+      original = File.read(path)
+      normalized = normalize_macos_pod_xcconfig(original)
+      File.write(path, normalized) if normalized != original
+    end
+  end
+end
