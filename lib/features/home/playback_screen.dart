@@ -461,7 +461,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           _startupTimer?.cancel();
           _startupErrorTimer?.cancel();
           setState(() { _started = true; _notice = null; });
-          if (kDebugMode && player.platform is NativePlayer) {
+          if (player.platform is NativePlayer) {
             unawaited(_samplePerformance(player));
             _performanceTimer ??= Timer.periodic(const Duration(seconds: 10), (_) {
               unawaited(_samplePerformance(player));
@@ -500,7 +500,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           }
         } catch (_) {}
       }
-      if (!_closing && mounted && values.isNotEmpty) {
+      if (kDebugMode && !_closing && mounted && values.isNotEmpty) {
         debugPrint('Lartheca performance: '+values.join(' · '));
       }
     } finally { _samplingPerformance = false; }
@@ -675,6 +675,19 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
               }, child: Text(device.description.isEmpty ? device.name : device.description)),
           ],
         ));
+      } else if (value == 'hw-auto' || value == 'hw-off') {
+        final native = player.platform;
+        if (native is NativePlayer) {
+          unawaited(() async {
+            try {
+              await native.setProperty('hwdec', value == 'hw-auto' ? 'auto-safe' : 'no');
+              if (mounted && !_closing) await _samplePerformance(player);
+            } catch (_) {
+              if (mounted && !_closing) setState(() => _notice =
+                _t('Decoder setting unavailable.', 'Réglage du décodeur indisponible.'));
+            }
+          }());
+        }
       } else if (value == 'info') {
         showDialog<void>(context: context, builder: (context) => AlertDialog(
           title: Text(_t('Playback information', 'Informations de lecture')),
@@ -694,6 +707,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     itemBuilder: (_) => [
       PopupMenuItem(value: 'audio', child: Text(_t('Audio output', 'Sortie audio'))),
       PopupMenuItem(value: 'info', child: Text(_t('Playback information', 'Informations de lecture'))),
+      if (player.platform is NativePlayer) ...[
+        PopupMenuItem(value: 'hw-auto', child: Text(_t('Hardware decoding: automatic', 'Décodage matériel : automatique'))),
+        PopupMenuItem(value: 'hw-off', child: Text(_t('Hardware decoding: off', 'Décodage matériel : désactivé'))),
+      ],
       PopupMenuItem<String>(enabled: false, child: Text(_t('AirPlay video — unavailable', 'AirPlay vidéo — indisponible'))),
       PopupMenuItem<String>(enabled: false, child: Text(_t('SharePlay — unavailable', 'SharePlay — indisponible'))),
     ],
