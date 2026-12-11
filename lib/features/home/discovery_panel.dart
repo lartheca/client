@@ -102,6 +102,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Map<Object?, Object?>? _tracking;
   bool _trackingStale = false;
   bool _trackingEnabled = false;
+  bool _indexingAcquisition = false;
+  String? _indexingMessage;
   bool get _shelfMode => !_browseAll && (
     ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
@@ -121,7 +123,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
           final lifecycle = WidgetsBinding.instance.lifecycleState;
           if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
-          if (_tracking?['status'] != 'already_available') {
+          if (!_indexingAcquisition && _tracking?['status'] != 'already_available' &&
+              _tracking?['status'] != 'not_managed') {
             unawaited(_refreshAcquisition(item, automatic: true));
           }
         });
@@ -720,7 +723,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   }
 
   Future<void> _refreshAcquisition(Map<Object?, Object?> item, {bool automatic = false}) async {
-    if (!mounted || _acquisitionBusy || (automatic && !_trackingEnabled)) return;
+    if (!mounted || _acquisitionBusy || _indexingAcquisition || (automatic && !_trackingEnabled)) return;
     final id = item['tmdb_id'];
     final kind = item['kind'] ?? widget.kind;
     if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
@@ -791,6 +794,58 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     return '${(bytes / 1048576).toStringAsFixed(1)} Mio';
   }
 
+  Future<void> _indexAcquisition() async {
+    if (_indexingAcquisition || _acquisitionBusy) return;
+    final item = widget.detailItem;
+    if (item == null || _tracking?['status'] != 'file_present') return;
+    setState(() { _indexingAcquisition = true; _indexingMessage = null; });
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/admin/libraries',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      final data = result['body'];
+      final type = item['kind'] == 'series' ? 'series' : 'movies';
+      final libraries = result['status'] == 200 && data is List
+        ? data.whereType<Map<Object?, Object?>>().where((row) =>
+            row['enabled'] == true && row['is_restricted'] != true &&
+            row['media_type'] == type && row['id'] is String).toList()
+        : <Map<Object?, Object?>>[];
+      if (libraries.isEmpty) {
+        setState(() => _indexingMessage = _label('No accessible matching library to index.', 'Aucune bibliothèque correspondante accessible à indexer.'));
+        return;
+      }
+      String? id;
+      if (libraries.length == 1) {
+        id = libraries.single['id'] as String;
+      } else {
+        id = await showDialog<String>(context: context, builder: (context) => SimpleDialog(
+          title: Text(_label('Choose a library to index', 'Choisir une bibliothèque à indexer')),
+          children: [for (final row in libraries) SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, row['id'] as String),
+            child: Text(row['name']?.toString() ?? ''))],
+        ));
+      }
+      if (!mounted || id == null) return;
+      final scan = await widget.transport.request('POST',
+        '/api/v1/admin/libraries/${Uri.encodeComponent(id)}/scan?language=${Uri.encodeQueryComponent(widget.language)}',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      setState(() {
+        _indexingMessage = scan['status'] == 200
+          ? _label('Library indexed. Checking local availability…', 'Bibliothèque indexée. Vérification de la disponibilité locale…')
+          : _label('Indexing not confirmed. Try again from Libraries.', 'Indexation non confirmée. Réessayez depuis Bibliothèques.');
+        _cinemaLocal = _resolveLocalMovie(item);
+      });
+    } catch (_) {
+      if (mounted) setState(() => _indexingMessage = _label('Indexing unavailable.', 'Indexation indisponible.'));
+    } finally {
+      if (mounted) {
+        setState(() => _indexingAcquisition = false);
+        unawaited(_refreshAcquisition(item));
+      }
+    }
+  }
+
   Widget _trackingPanel() {
     final row = _tracking;
     final progress = row?['progress'];
@@ -829,6 +884,13 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           Text('${(progress * 100).toStringAsFixed(0)} %'),
         ],
         if (facts.isNotEmpty) Text(facts.join(' · ')),
+        if (row?['status'] == 'file_present' && row?['stage'] == 'file_present')
+          OutlinedButton.icon(
+            onPressed: _indexingAcquisition || _acquisitionBusy || _trackingStale ? null : _indexAcquisition,
+            icon: const Icon(Icons.video_library_outlined),
+            label: Text(_label('Index library', 'Indexer la bibliothèque'))),
+        if (_indexingAcquisition) const LinearProgressIndicator(),
+        if (_indexingMessage != null) Text(_indexingMessage!),
         if (_trackingStale)
           Text(_label('Last update unavailable; displayed values may be stale.', 'Dernière actualisation indisponible ; les valeurs affichées peuvent être anciennes.')),
         if (_trackingEnabled && row?['status'] != 'already_available')
