@@ -72,7 +72,7 @@ class _DownloadServiceState extends State<_DownloadService> {
       final rows = sizes['body'];
       setState(() {
         if (sizes['status'] == 200 && rows is List) {
-          _sizes = rows.whereType<Map>().map((row) => Map<String, Object?>.from(row))
+          _sizes = rows.whereType<Map<Object?, Object?>>().map((row) => Map<String, Object?>.from(row))
             .where((row) => row['id'] is int && row['title'] is String).toList();
         } else {
           _sizeMessage = sizes['status'] == 409
