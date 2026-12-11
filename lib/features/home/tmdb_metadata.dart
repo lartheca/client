@@ -60,7 +60,7 @@ class _TMDBPosterState extends State<TMDBPoster> {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: FutureBuilder<Uint8List?>(future: _image, builder: (context, snapshot) =>
         snapshot.connectionState == ConnectionState.done && snapshot.data != null
-          ? Image.memory(snapshot.data!, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.movie_outlined))
+          ? Image.memory(snapshot.data!, fit: BoxFit.cover, errorBuilder: (context, error, stackTrace) => const Icon(Icons.movie_outlined))
           : const Icon(Icons.movie_outlined)),
     )),
   );
@@ -147,7 +147,7 @@ class _TMDBAssociationDialogState extends State<TMDBAssociationDialog> {
       setState(() {
         if (response['status'] == 200 && body is Map && body['items'] is List) {
           _searched = true;
-          _results = (body['items'] as List).whereType<Map>().where((x) =>
+          _results = (body['items'] as List).whereType<Map<Object?, Object?>>().where((x) =>
             x['tmdb_id'] is int && (x['tmdb_id'] as int)>0 && x['kind']==kind && x['title'] is String)
             .take(20).map((x) => Map<String,Object?>.from(x)).toList();
         } else { _error = _failure(response['status']); }
