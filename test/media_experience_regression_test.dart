@@ -8,9 +8,11 @@ import 'package:lartheca/core/design/media_design.dart';
 import 'package:lartheca/features/home/native_home_screen.dart';
 
 class _TestTransport extends NativeTransport {
-  _TestTransport({this.admin = false});
+  _TestTransport({this.admin = false, this.libraryTypes = const ['movies', 'series'], this.personalLanguage = ''});
 
   final bool admin;
+  final List<String> libraryTypes;
+  final String personalLanguage;
   final List<Uri> discoveryRequests = [];
   int? managedAge;
   static const managedAccount = '11111111-1111-4111-8111-111111111111';
@@ -48,6 +50,15 @@ class _TestTransport extends NativeTransport {
           'motion': 'none',
         },
       };
+    }
+    if (uri.path == '/api/v1/libraries') {
+      return {'status': 200, 'body': [
+        for (final type in libraryTypes)
+          {'id': type, 'name': type, 'universe': 'video', 'media_type': type, 'is_restricted': false},
+      ]};
+    }
+    if (uri.path == '/api/v1/profile/language') {
+      return {'status': 200, 'body': {'language': personalLanguage}};
     }
     if (uri.path == '/api/v1/profiles') {
       return {'status': 200, 'body': <Map<String, Object?>>[
@@ -259,6 +270,27 @@ void main() {
       await tester.tap(find.byType(PopupMenuButton<int>));
       await tester.pumpAndSettle();
       expect(find.text('Administration serveur'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('series are omitted without a visible series library and search uses personal language',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final transport = _TestTransport(libraryTypes: const ['movies'], personalLanguage: 'de');
+      await tester.pumpWidget(_home(transport));
+      await tester.pumpAndSettle();
+      expect(find.text('Popular movies'), findsOneWidget);
+      expect(find.text('Popular series'), findsNothing);
+      expect(find.text('Series'), findsNothing);
+      expect(transport.discoveryRequests, isNotEmpty);
+      expect(transport.discoveryRequests.every((uri) => uri.queryParameters['kind'] == 'movie'), isTrue);
+      expect(transport.discoveryRequests.last.queryParameters['language'], 'de');
+      await tester.enterText(find.byType(TextField), 'Batman');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(transport.discoveryRequests.every((uri) => uri.queryParameters['kind'] == 'movie'), isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
