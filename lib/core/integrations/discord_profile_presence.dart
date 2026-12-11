@@ -58,6 +58,7 @@ class DiscordProfilePresence extends ChangeNotifier {
   bool _disposed = false;
   bool _running = false;
   bool _pending = false;
+  bool _permissionBlocked = false;
   Timer? _timer;
   DiscordPresence? _rpc;
   Object? _owner;
@@ -69,7 +70,9 @@ class DiscordProfilePresence extends ChangeNotifier {
   void configure({required bool enabled, required bool shareTitle,
     required bool shareProgress, required bool french}) {
     if (_disposed) return;
+    final wasEnabled = this.enabled;
     this.enabled = enabled && supported;
+    if (!this.enabled || !wasEnabled) _permissionBlocked = false;
     this.shareTitle = shareTitle;
     this.shareProgress = shareProgress;
     this.french = french;
@@ -96,8 +99,16 @@ class DiscordProfilePresence extends ChangeNotifier {
     refresh();
   }
 
+  /// Explicit retry is the only way to retry a known OS permission refusal
+  /// while the integration remains enabled.
+  void retry() {
+    if (_disposed || !enabled) return;
+    _permissionBlocked = false;
+    refresh();
+  }
+
   void refresh() {
-    if (_disposed) return;
+    if (_disposed || (enabled && _permissionBlocked)) return;
     _pending = true;
     if (!_running) {
       _running = true;
@@ -107,7 +118,7 @@ class DiscordProfilePresence extends ChangeNotifier {
 
   Future<void> _drain() async {
     try {
-      while (_pending && !_disposed) {
+      while (_pending && !_disposed && !(enabled && _permissionBlocked)) {
         _pending = false;
         final activity = !enabled ? null :
           _source == null ? discordBrowsingActivity(french) :
@@ -133,6 +144,10 @@ class DiscordProfilePresence extends ChangeNotifier {
             final ok = await rpc.connect();
             diagnostic = rpc.diagnostic;
             if (!ok) {
+              if (enabled && diagnostic == 'permission_denied') {
+                _permissionBlocked = true;
+                _pending = false;
+              }
               await rpc.dispose();
               if (_rpc == rpc) _rpc = null;
               if (!_disposed) {
@@ -169,7 +184,7 @@ class DiscordProfilePresence extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     } finally {
       _running = false;
-      if (_pending && !_disposed) refresh();
+      if (_pending && !_disposed && !(enabled && _permissionBlocked)) refresh();
     }
   }
 
