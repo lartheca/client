@@ -37,6 +37,26 @@ flutter run            # pick a device
 
 To test the native macOS app, run the matching server development branch and enter its iroh setup or pairing ticket. The app persists a sanitized server locator, device identity and opaque session in Keychain, not passwords or PINs. The legacy direct-HTTP scaffold exists only for explicit tests; plain HTTP is not the native production transport. Use `flutter run -d macos` and see [testing instructions](https://github.com/lartheca/docs/blob/docs/contributor-progress/testing.md).
 
+## Native video playback (development)
+
+On macOS, open an available film or episode from Libraries and choose Watch.
+Automatic mode advertises conservative SDR H.264/AAC capabilities; the matching
+server chooses direct play, direct stream, or HLS. Manual HLS quality is
+available from 360p to 1080p. Requires a server with the automatic playback
+contract and a configured media engine; remux and transcode require FFmpeg.
+
+The native core binds a short-lived HTTP bridge to 127.0.0.1 only, on an
+ephemeral port with a random per-playback path. It forwards only the selected
+session's video ranges or HLS assets over the existing authenticated iroh
+endpoint. Streaming credentials stay native and are removed from playlists.
+Closing the player aborts the listener and attempts to stop the server session.
+No public HTTP endpoint, full-file download, or external player is used.
+
+Validation before release: test direct play on compatible MP4, direct stream on
+H.264 MKV, HLS on incompatible codecs, pause/seek/volume/fullscreen, profile
+denial, session closure, and playback after a network interruption. The current
+client does not provide persisted progress or audio/subtitle selection.
+
 ## API client
 
 The API is defined by `contracts/openapi/lartheca.v1.yaml` in lartheca/server. `tool/generate_api.sh` generates the Dart client into `lib/generated/`. Until it is wired in, `lib/core/api/` contains a small hand-written client that must match the contract exactly.
