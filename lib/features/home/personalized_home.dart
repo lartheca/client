@@ -340,7 +340,9 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
 
   Widget _shelf(String title, List<Map<String, Object?>> rows, {required bool resume}) {
     return LayoutBuilder(builder: (context, constraints) {
-      final width = MediaDesign.adaptivePosterWidth(constraints.maxWidth);
+      final adaptive = MediaDesign.adaptivePosterWidth(constraints.maxWidth);
+      final width = widget.onlySection == null && rows.length == 1
+        ? adaptive.clamp(112.0, 156.0).toDouble() : adaptive;
       final scale = MediaQuery.textScalerOf(context);
       final height = width * 1.5 + scale.scale(58) + 10;
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -359,6 +361,31 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
           )),
         const SizedBox(height: 12),
       ]);
+    });
+  }
+
+  Widget _visibleShelves(List<String> keys, Map<String, List<Map<String, Object?>>> sections) {
+    return LayoutBuilder(builder: (context, constraints) {
+      Widget shelf(String key) => _shelf(
+        widget.onlySection == null ? homeSectionLabel(key, widget.language)
+          : _t('Saved titles', 'Titres enregistrés'),
+        sections[key]!, resume: key == 'resume');
+      final children = <Widget>[];
+      for (var i = 0; i < keys.length; i++) {
+        final key = keys[i];
+        if (widget.onlySection == null && constraints.maxWidth >= 980 &&
+            i + 1 < keys.length && sections[key]!.length <= 2 &&
+            sections[keys[i + 1]]!.length <= 2) {
+          children.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: shelf(key)),
+            const SizedBox(width: 24),
+            Expanded(child: shelf(keys[++i])),
+          ]));
+        } else {
+          children.add(shelf(key));
+        }
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
     });
   }
 
@@ -387,9 +414,7 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
       if (!_loading && _error == null && visible.isEmpty)
         Text(widget.onlySection == null ? _t('No playable videos in visible sections.', 'Aucune vidéo dans les sections visibles.')
           : _t('This list is empty.', 'Cette liste est vide.')),
-      for (final key in visible)
-        _shelf(widget.onlySection == null ? homeSectionLabel(key, widget.language)
-          : _t('Saved titles', 'Titres enregistrés'), sections[key]!, resume: key == 'resume'),
+      if (visible.isNotEmpty) _visibleShelves(visible, sections),
       const SizedBox(height: 8),
     ]);
   }
