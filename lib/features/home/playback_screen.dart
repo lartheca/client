@@ -287,6 +287,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Timer? _progressTimer;
   Timer? _startupErrorTimer;
   int _nativeLogCount = 0;
+  bool _buffering = false;
+  String _videoSize = '';
   String? _lastNativeError;
   bool _closing = false;
   bool _opened = false;
@@ -327,12 +329,13 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       final player = Player(configuration: const PlayerConfiguration(
         title: 'Lartheca', libass: true, logLevel: MPVLogLevel.warn,
         protocolWhitelist: ['http', 'tcp', 'crypto', 'data'],
-        bufferSize: 32 * 1024 * 1024,
+        bufferSize: 128 * 1024 * 1024,
       ));
       _player = player;
       widget.resources.player = player;
       final controller = VideoController(player,
-        configuration: const VideoControllerConfiguration(hwdec: 'auto-safe'));
+        configuration: const VideoControllerConfiguration(hwdec: 'auto-safe',
+          scale: 1.0, enableHardwareAcceleration: true));
       _controller = controller;
       _subscriptions.add(player.stream.log.listen((entry) {
         if (_closing || !mounted || !const {'warn', 'error', 'fatal'}.contains(entry.level)) return;
@@ -348,6 +351,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           'sub-auto': 'no', 'audio-file-auto': 'no',
           'load-unsafe-playlists': 'no', 'network-timeout': '20',
           'cache-on-disk': 'no', 'save-position-on-quit': 'no',
+          'cache': 'yes', 'cache-secs': '30',
+          'demuxer-max-bytes': '128MiB', 'demuxer-max-back-bytes': '32MiB',
+          'cache-pause': 'yes', 'cache-pause-initial': 'yes', 'cache-pause-wait': '3',
           // media_kit loads its own trusted temporary playlist first.
           'access-references': 'yes',
         };
@@ -384,6 +390,20 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           setState(() => _notice = _t('Playback warning. Close and resume if playback stops.',
             'Avertissement de lecture. Fermez puis reprenez si la lecture s’arrête.'));
         }
+      }));
+      _subscriptions.add(player.stream.buffering.listen((value) {
+        if (!mounted || _closing || _buffering == value) return;
+        setState(() => _buffering = value);
+        if (kDebugMode) debugPrint('Lartheca playback: buffering '+value.toString());
+      }));
+      _subscriptions.add(player.stream.videoParams.listen((params) {
+        final w = params.w;
+        final h = params.h;
+        if (!mounted || _closing || w == null || h == null || w <= 0 || h <= 0) return;
+        final size = w.toString()+' × '+h.toString();
+        if (size == _videoSize) return;
+        setState(() => _videoSize = size);
+        debugPrint('Lartheca playback: decoded video '+size);
       }));
       _subscriptions.add(player.stream.position.listen((position) {
         if (_closing || !_opened) return;
@@ -577,7 +597,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           if (widget.burnedSubtitles)
             Center(child: Text(_t('Burned subtitles', 'Sous-titres incrustés'))),
           Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Center(child: Text(_mode))),
+            child: Center(child: Text(_videoSize.isEmpty ? _mode : '$_mode · $_videoSize'))),
         ],
       ),
       body: Column(children: [
@@ -587,7 +607,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         if (_notice != null)
           Padding(padding: const EdgeInsets.all(12), child: Text(_notice!,
             style: const TextStyle(color: Colors.white))),
-        if (_closing) const LinearProgressIndicator(),
+        if (_buffering && !_closing)
+          Padding(padding: const EdgeInsets.all(8), child: Text(_t('Buffering…', 'Mise en mémoire tampon…'),
+            style: const TextStyle(color: Colors.white))),
+        if (_closing || _buffering) const LinearProgressIndicator(),
       ]),
     ),
   );
