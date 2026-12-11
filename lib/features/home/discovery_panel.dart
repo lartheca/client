@@ -711,8 +711,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         });
       } else {
         setState(() => _cinemaError = status == 409
-          ? _label('No unambiguous root folder or compatible quality profile. Check the service and Downloads settings.',
-            'Aucun dossier racine non ambigu ou profil qualité compatible. Vérifiez le service et les réglages Téléchargements.')
+          ? _label('No matching library folder or compatible quality/language profile. Check Downloads settings.',
+            'Aucun dossier de bibliothèque correspondant ou profil qualité/langue compatible. Vérifiez les réglages Téléchargements.')
           : _label('Request not confirmed. Check the service and its existing titles before retrying.',
             'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
       }
