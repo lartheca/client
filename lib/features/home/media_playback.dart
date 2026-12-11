@@ -27,6 +27,10 @@ Map<String, Object?> playbackOptions(String selection, {
     '360' || '480' || '720' || '1080' => <String, Object?>{
       'mode': 'hls', 'max_height': int.parse(selection), 'video_codec': 'h264',
     },
+    'adaptive480' || 'adaptive720' || 'adaptive1080' => <String, Object?>{
+      'mode': 'hls', 'max_height': int.parse(selection.substring(8)),
+      'video_codec': 'h264', 'adaptive': true,
+    },
     'hevc360' || 'hevc480' || 'hevc720' || 'hevc1080' => <String, Object?>{
       'mode': 'hls', 'max_height': int.parse(selection.substring(4)), 'video_codec': 'hevc',
     },
@@ -36,7 +40,7 @@ Map<String, Object?> playbackOptions(String selection, {
       (bitrate != null && (bitrate < 500000 || bitrate > 12000000 ||
         (base['mode'] != 'auto' && base['mode'] != 'hls'))) ||
       (selection == 'direct_play' && (audioIndex != null || subtitleIndex != null)) ||
-      (subtitleIndex != null && startMs != 0) ||
+      (base['adaptive'] == true && bitrate != null && bitrate < 1500000) ||
       (audioIndex != null && (audioIndex < 0 || audioIndex > 2147483646)) ||
       (subtitleIndex != null && (subtitleIndex < 0 || subtitleIndex > 2147483646))) {
     throw ArgumentError('Incompatible playback options');
@@ -151,8 +155,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
     }
   }
 
-  Future<void> _loadTracks() async {
-    if (_loadingTracks || !_enabled || _busy) return;
+  Future<void> _loadTracks({bool forPlayback = false}) async {
+    if (_loadingTracks || !_enabled || (_busy && !forPlayback)) return;
     setState(() { _loadingTracks = true; _trackError = null; });
     try {
       final result = await widget.transport.request('GET', '$_mediaPath/probe',
@@ -210,14 +214,20 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         'Choisissez le mode automatique ou HLS transcodé pour démarrer à une position choisie.'));
       return;
     }
-    if (_subtitle != null && start > 0) {
-      setState(() => _error = _t('Server text subtitles require starting from zero.',
-        'Les sous-titres du serveur nécessitent un démarrage à zéro.'));
-      return;
-    }
     setState(() { _busy = true; _error = null; });
     widget.onBusyChanged?.call(true);
     try {
+      if (!_tracksLoaded) await _loadTracks(forPlayback: true);
+      if (!mounted) return;
+      if (_duration != null && start > 0 && start >= _duration!) {
+        setState(() => _error = _t('Start position is outside this video.', 'La position de départ dépasse la durée de la vidéo.'));
+        return;
+      }
+      if (_selection.startsWith('adaptive') && _tracksLoaded &&
+          !_tracks.any((s) => s['kind'] == 'STREAM_KIND_VIDEO' && s['height'] is int && (s['height'] as int) >= 480)) {
+        setState(() => _error = _t('Adaptive HLS requires a source of at least 480p.', 'Le HLS adaptatif nécessite une source d’au moins 480p.'));
+        return;
+      }
       final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate);
       final result = await widget.transport.playMedia(
         itemId: widget.itemId, options: jsonEncode(options),
@@ -286,23 +296,29 @@ class _MediaPlaybackState extends State<MediaPlayback> {
               DropdownMenuItem(value: height, child: Text('HLS · H.264 · '+height+'p')),
             for (final height in ['360', '480', '720', '1080'])
               DropdownMenuItem(value: 'hevc'+height, child: Text('HLS · HEVC · '+height+'p')),
+            for (final height in ['480', '720', '1080'])
+              DropdownMenuItem(value: 'adaptive'+height, child: Text(_t('Adaptive', 'Adaptatif')+' · 360–'+height+'p')),
+
           ],
           onChanged: _busy ? null : (value) {
             if (value != null) setState(() {
               _selection = value;
               if (value == 'direct_play') { _audio = null; _subtitle = null; }
-              if (value == 'direct_play' || value == 'direct_stream') _bitrate = null;
+              if (value == 'direct_play' || value == 'direct_stream' ||
+                  (value.startsWith('adaptive') && (_bitrate ?? 1500000) < 1500000)) _bitrate = null;
             });
           },
         ),
         const SizedBox(height: MediaDesign.space3),
         if (_selection != 'direct_play' && _selection != 'direct_stream') ...[
           DropdownButtonFormField<int>(
+            key: ValueKey('bitrate-$_selection-$_bitrate'),
             initialValue: _bitrate ?? 0, isExpanded: true,
             decoration: InputDecoration(labelText: _t('Maximum bitrate', 'Débit maximal')),
             items: [
               DropdownMenuItem(value: 0, child: Text(_t('Server default', 'Par défaut serveur'))),
-              for (final rate in [500000, 800000, 1500000, 3000000, 6000000, 8000000, 12000000])
+              for (final rate in [500000, 800000, 1500000, 3000000, 6000000, 8000000, 12000000]
+                  .where((rate) => !_selection.startsWith('adaptive') || rate >= 1500000))
                 DropdownMenuItem(value: rate, child: Text('${rate / 1000000} Mbit/s')),
             ],
             onChanged: _busy ? null : (v) => setState(() => _bitrate = v == 0 ? null : v),
@@ -343,8 +359,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             ],
             onChanged: _busy ? null : (v) => setState(() => _subtitle = v == -1 ? null : v),
           ),
-          if (_subtitle != null) Text(_t('Text subtitles require starting from zero.',
-            'Les sous-titres textuels nécessitent un démarrage à zéro.'), style: Theme.of(context).textTheme.bodySmall),
+          if (_subtitle != null) Text(_t('Text subtitles are synchronized to the selected playback start. Styling and bitmap tracks are unsupported.',
+            'Les sous-titres textuels sont synchronisés avec la position de départ. Le style et les pistes image ne sont pas pris en charge.'), style: Theme.of(context).textTheme.bodySmall),
         ],
       ],
       if (_busy || _loadingProgress) ...[
