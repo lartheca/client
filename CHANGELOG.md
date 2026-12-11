@@ -8,6 +8,8 @@ Every pull request that changes behavior, screens, supported platforms or depend
 
 ## [Unreleased]
 
+- Play trailers in a native macOS sheet with the official YouTube embedded player, explicit third-party playback consent and no external browser launch.
+
 - Configure, test and remove acquisition service connections and qBittorrent from the administrator UI.
 
 ### Fixed
