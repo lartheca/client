@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -410,7 +411,12 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       if (result['status'] == 200 && body is Map) {
         setState(() {
           _report = Map<String, Object?>.from(body);
-          _message = afterImport ? _t('File imported and library indexed.', 'Fichier importé et bibliothèque indexée.') : _t('Scan completed.', 'Analyse terminée.');
+          final indexed = afterImport ? _t('File imported and library indexed.', 'Fichier importé et bibliothèque indexée.') : _t('Scan completed.', 'Analyse terminée.');
+          if (!body.containsKey('tmdb_matched')) {
+            _message = indexed+' '+_t('This server does not yet support automatic TMDB association. Update the server.', 'Ce serveur ne prend pas encore en charge l’association TMDB automatique. Mettez le serveur à jour.');
+          } else {
+            _message = indexed+' '+_t('TMDB associations: ', 'Associations TMDB : ')+(body['tmdb_matched']?.toString() ?? '0')+'.';
+          }
         });
       } else {
         setState(() => _message = (afterImport ? _t('File saved, but indexing failed. ', 'Fichier enregistré, mais indexation échouée. ') : '')+_failure(result['status']));
@@ -515,7 +521,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                     selected['paths'] is! List || (selected['paths'] as List).isEmpty ? null : _importMedia,
                   icon: const Icon(Icons.upload_file), label: Text(_t('Import file', 'Importer un fichier'))),
                 OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : () => _scan(),
-                  icon: const Icon(Icons.sync), label: Text(_t('Scan library', 'Analyser la bibliothèque'))),
+                  icon: const Icon(Icons.sync), label: Text(_t('Scan and identify', 'Analyser et identifier'))),
                 OutlinedButton.icon(
                   onPressed: _mutating || selected['enabled'] == true || selected['is_restricted'] == true ||
                     selected['media_type'] == 'legacy' ? null : _delete,
@@ -557,8 +563,17 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
             }, icon: const Icon(Icons.arrow_back), tooltip: _t('Parent folder', 'Niveau précédent')),
           Expanded(child: Text(_parents.isEmpty ? _t('Content', 'Contenu')
             : catalogueTitle(_parents.last), style: theme.textTheme.titleLarge)),
-          IconButton(onPressed: _reading || _mutating ? null : () => _read(),
-            icon: const Icon(Icons.refresh), tooltip: _t('Refresh content', 'Actualiser le contenu')),
+          IconButton(onPressed: _reading || _mutating ? null : () {
+              if (widget.admin && _canScan && _parents.isEmpty) {
+                unawaited(_scan());
+              } else {
+                unawaited(_read());
+              }
+            },
+            icon: const Icon(Icons.refresh),
+            tooltip: widget.admin && _canScan && _parents.isEmpty
+              ? _t('Refresh and identify', 'Actualiser et identifier')
+              : _t('Refresh content', 'Actualiser le contenu')),
         ]),
         if (_parents.isNotEmpty && associatedTMDB(_parents.last) != null)
           TMDBMetadataSummary(item: _parents.last, transport: widget.transport,
