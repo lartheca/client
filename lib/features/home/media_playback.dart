@@ -38,6 +38,7 @@ class MediaPlayback extends StatefulWidget {
     required this.language,
     required this.allowed,
     this.nativeSupported,
+    this.onBusyChanged,
   });
 
   final NativeTransport transport;
@@ -48,6 +49,7 @@ class MediaPlayback extends StatefulWidget {
   final String language;
   final bool allowed;
   final bool? nativeSupported;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<MediaPlayback> createState() => _MediaPlaybackState();
@@ -64,6 +66,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
   Future<void> _play() async {
     if (!_enabled || _busy) return;
     setState(() { _busy = true; _error = null; });
+    widget.onBusyChanged?.call(true);
     try {
       final result = await widget.transport.playMedia(
         itemId: widget.itemId, options: jsonEncode(playbackOptions(_selection)),
@@ -86,7 +89,10 @@ class _MediaPlaybackState extends State<MediaPlayback> {
     } catch (_) {
       if (mounted) setState(() => _error = _t('Unable to open the native player.', 'Impossible d’ouvrir le lecteur natif.'));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        widget.onBusyChanged?.call(false);
+      }
     }
   }
 
