@@ -132,6 +132,30 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
           };
         }
       });
+      if (result['status'] != 200) return;
+      final saved = await widget.transport.request('GET', '/api/v1/saved-movies',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted || generation != _generation) return;
+      final rows = saved['body'];
+      if (saved['status'] == 200 && rows is List) {
+        final movies = <Map<String, Object?>>[];
+        for (final row in rows.whereType<Map<Object?, Object?>>()) {
+          if (row['tmdb_id'] is! int || row['kind'] != 'movie' || row['title'] is! String) continue;
+          movies.add({...Map<String, Object?>.from(row), 'id': "tmdb-${row['tmdb_id']}", 'remote_saved': true,
+            'position': 0, 'completed': false});
+        }
+        List<Map<String, Object?>> merge(List<Map<String, Object?>> local, String flag) {
+          final ids = movies.map((movie) => movie['tmdb_id']).toSet();
+          return [
+            ...movies.where((movie) => movie[flag] == true),
+            ...local.where((movie) => !ids.contains(associatedTMDB(movie)?['id'])),
+          ].take(widget.onlySection == null ? 12 : 20).toList();
+        }
+        setState(() {
+          _favorites = merge(_favorites, 'favorite');
+          _watchlist = merge(_watchlist, 'watchlist');
+        });
+      }
     } catch (_) {
       if (mounted && generation == _generation) {
         setState(() => _error = _t('Local catalogue unavailable.', 'Catalogue local indisponible.'));
@@ -151,6 +175,12 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     final unlock = widget.unlock;
     final language = widget.language;
     try {
+      if (item['remote_saved'] == true) {
+        await openCinemaDetails(context, transport: transport, session: session,
+          unlock: unlock, language: language, item: item);
+        if (mounted && generation == _generation) await _load();
+        return;
+      }
       final response = await transport.request('GET',
         '/api/v1/media/'+Uri.encodeComponent(id), session: session, unlock: unlock);
       if (!mounted || generation != _generation) return;
@@ -261,7 +291,10 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     final unlock = widget.unlock;
     try {
       final flags = action == 'favorite' || action == 'watchlist';
-      final endpoint = '$path/${flags ? "flags" : "progress"}';
+      final tmdb = item['remote_saved'] == true ? item['tmdb_id'] : associatedTMDB(item)?['id'];
+      final endpoint = flags && item['kind'] == 'movie' && tmdb is int
+        ? Uri(path: '/api/v1/discovery/movie/$tmdb/flags', queryParameters: {'language': widget.language}).toString()
+        : '$path/${flags ? "flags" : "progress"}';
       final current = await transport.request('GET', endpoint, session: session, unlock: unlock);
       if (!mounted || generation != _generation) return;
       final data = current['body'];
@@ -291,8 +324,13 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
   Widget _tile(Map<String, Object?> item, double width, {required bool resume}) {
     final theme = Theme.of(context);
     final id = item['id'];
-    final favorite = _favorites.any((row) => row['id'] == id);
-    final listed = _watchlist.any((row) => row['id'] == id);
+    final remote = item['remote_saved'] == true;
+    final tmdb = remote ? item['tmdb_id'] : associatedTMDB(item)?['id'];
+    bool matches(Map<String, Object?> row) => row['id'] == id ||
+      (tmdb is int && item['kind'] == 'movie' && row['kind'] == 'movie' &&
+       (row['remote_saved'] == true ? row['tmdb_id'] : associatedTMDB(row)?['id']) == tmdb);
+    final favorite = _favorites.any(matches);
+    final listed = _watchlist.any(matches);
     return InkWell(
       borderRadius: MediaDesign.panelCorners(theme),
       onTap: _opening || _loading ? null : () => _open(item),
@@ -316,21 +354,22 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
                   ? _t('Remove from my list', 'Retirer de Ma liste') : _t('Toggle my list', 'Ajouter / retirer de Ma liste'))),
                 PopupMenuItem(value: 'favorite', child: Text(favorite
                   ? _t('Remove from favorites', 'Retirer des favoris') : _t('Toggle favorite', 'Ajouter / retirer des favoris'))),
-                PopupMenuItem(value: 'watched', child: Text(item['completed'] == true
+                if (!remote) PopupMenuItem(value: 'watched', child: Text(item['completed'] == true
                   ? _t('Mark unwatched', 'Marquer comme non regardé') : _t('Mark watched', 'Marquer comme regardé'))),
                 if (resume) PopupMenuItem(value: 'clear_resume', child: Text(_t('Remove resume', 'Retirer de « À reprendre »'))),
               ],
             ),
           ]),
           child: TMDBPoster(transport: widget.transport, session: widget.session,
-            unlock: widget.unlock, artworkId: associatedTMDB(item)?['poster_id'],
+            unlock: widget.unlock, artworkId: remote ? item['poster_id'] : associatedTMDB(item)?['poster_id'],
             width: width, height: width * 1.5),
         )),
         const SizedBox(height: 8),
-        Text(homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
+        Text(remote ? item['title'] as String : homeVideoTitle(item), maxLines: 2, overflow: TextOverflow.ellipsis,
           style: theme.textTheme.titleSmall),
         const SizedBox(height: 3),
         Text(resume ? _t('Resume at', 'Reprendre à')+' '+formatPlaybackPosition(item['position'] as int)
+          : remote ? _t('Saved film', 'Film enregistré')
           : item['completed'] == true ? _t('Watched', 'Regardé')
           : item['kind'] == 'movie' ? _t('Film', 'Film') : _t('Episode', 'Épisode'),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
