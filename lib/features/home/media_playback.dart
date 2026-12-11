@@ -267,6 +267,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           400 => _t('Playback options not supported by this server.', 'Options de lecture non prises en charge par ce serveur.'),
           422 => _t('Playback is incompatible. Try a different mode or check transcoding.',
             'Lecture incompatible. Essayez un autre mode ou vérifiez le transcodage.'),
+          502 => _t('The media stream could not be read. Check the playback diagnostic in the terminal.',
+            'Impossible de lire le flux vidéo. Consultez le diagnostic de lecture dans le terminal.'),
           503 => _t('Media engine unavailable.', 'Moteur multimédia indisponible.'),
           _ => _t('Unable to open the native player.', 'Impossible d’ouvrir le lecteur natif.'),
         });
