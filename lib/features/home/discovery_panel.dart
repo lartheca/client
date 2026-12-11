@@ -103,6 +103,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Future<Map<String, Object?>?>? _cinemaLocal;
   bool _cinemaBusy = false;
   bool _personalBusy = false;
+  Map<String, Object?>? _movieFlags;
   String? _personalError;
   String? _cinemaError;
   String? _acquisitionMessage;
@@ -125,6 +126,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final item = widget.detailItem!;
       _cinemaDetails = item['tmdb_id'] is int ? _fetchDetails(item) : Future.value(<Object?, Object?>{});
       _cinemaLocal = _resolveLocalMovie(item);
+      if (_isSavedMovie(item)) unawaited(_loadMovieFlags(item));
       unawaited(_cinemaDetails!.then((details) {
         if (!mounted || details['can_request'] != true) return;
         _trackingEnabled = true;
@@ -673,6 +675,85 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     } catch (_) { return null; }
   }
 
+  bool _isSavedMovie(Map<Object?, Object?> item) =>
+    item['kind'] == 'movie' && item['tmdb_id'] is int && (item['tmdb_id'] as int) > 0;
+
+  String _movieFlagsPath(Map<Object?, Object?> item) => Uri(
+    path: '/api/v1/discovery/movie/${item['tmdb_id']}/flags',
+    queryParameters: {'language': widget.language}).toString();
+
+  Future<void> _loadMovieFlags(Map<Object?, Object?> item) async {
+    try {
+      final result = await widget.transport.request('GET', _movieFlagsPath(item),
+        session: widget.session, unlock: widget.unlock);
+      final data = result['body'];
+      if (!mounted) return;
+      if (result['status'] != 200 || data is! Map ||
+          data['favorite'] is! bool || data['watchlist'] is! bool) {
+        throw StateError('Movie flags unavailable');
+      }
+      setState(() => _movieFlags = Map<String, Object?>.from(data));
+    } catch (_) {
+      if (mounted) setState(() => _personalError = _label('Movie lists unavailable.', 'Listes personnelles indisponibles.'));
+    }
+  }
+
+  Future<void> _toggleMovieFlag(Map<Object?, Object?> item, String action) async {
+    final current = _movieFlags;
+    if (_personalBusy || current == null) return;
+    final next = <String, Object?>{
+      'favorite': action == 'favorite' ? current['favorite'] != true : current['favorite'],
+      'watchlist': action == 'watchlist' ? current['watchlist'] != true : current['watchlist'],
+    };
+    setState(() { _personalBusy = true; _personalError = null; });
+    try {
+      final result = await widget.transport.request('PUT', _movieFlagsPath(item),
+        session: widget.session, unlock: widget.unlock, body: jsonEncode(next));
+      if (!mounted) return;
+      if (result['status'] != 204) throw StateError('Not saved');
+      setState(() => _movieFlags = next);
+    } catch (_) {
+      if (mounted) setState(() => _personalError = _label('Unable to save movie lists.', 'Impossible d’enregistrer les listes.'));
+    } finally {
+      if (mounted) setState(() => _personalBusy = false);
+    }
+  }
+
+  Future<void> _showCollection(Map<Object?, Object?> details) async {
+    final id = details['collection_id'];
+    if (id is! int || id <= 0) return;
+    final path = Uri(path: '/api/v1/discovery/collections/$id',
+      queryParameters: {'language': widget.language}).toString();
+    final future = widget.transport.request('GET', path, session: widget.session, unlock: widget.unlock);
+    await showDialog<void>(context: context, builder: (context) => Dialog(
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000, maxHeight: 700),
+        child: Padding(padding: const EdgeInsets.all(24),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text(_detailText(details['collection']), style: Theme.of(context).textTheme.headlineSmall)),
+              IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
+            ]),
+            const SizedBox(height: 16),
+            Expanded(child: FutureBuilder<Map<String, Object?>>(future: future, builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+              final result = snapshot.data;
+              final body = result?['body'];
+              if (result?['status'] != 200 || body is! Map) {
+                return Center(child: Text(_label('Collection unavailable.', 'Collection indisponible.')));
+              }
+              final items = _detailRows(body['items']);
+              if (items.isEmpty) return Center(child: Text(_label('No visible films.', 'Aucun film visible.')));
+              return GridView.builder(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 180,
+                  childAspectRatio: .55, crossAxisSpacing: 14, mainAxisSpacing: 16),
+                itemCount: items.length, itemBuilder: (_, i) => _poster(items[i]));
+            })),
+          ]),
+        ),
+      ),
+    ));
+  }
+
   Future<void> _updateCinemaPersonal(Map<String, Object?> local, String action) async {
     if (_personalBusy || _cinemaBusy) return;
     if (action == 'clear_resume') {
@@ -1061,7 +1142,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final local = snapshot.data;
       final ready = snapshot.connectionState == ConnectionState.done;
       final canPlay = local != null && ready && Platform.isMacOS && !_cinemaBusy && !_personalBusy;
-      final flagsReady = local != null && local['favorite'] is bool && local['watchlist'] is bool;
+      final externalFlags = _isSavedMovie(item);
+      final personal = externalFlags ? _movieFlags : local;
+      final flagsReady = personal != null && personal['favorite'] is bool && personal['watchlist'] is bool;
       final progressReady = local != null && local['watched'] is bool;
       final canChange = ready && !_personalBusy && !_cinemaBusy;
       final resume = local?['resume_ms'];
@@ -1098,14 +1181,14 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (local == null && details['can_request'] == true) OutlinedButton.icon(
             onPressed: _acquisitionBusy ? null : () => _refreshAcquisition(item),
             icon: const Icon(Icons.refresh), label: Text(_label('Request status', 'Suivi de la demande'))),
-          MediaAction(label: local?['watchlist'] == true ? _label('In my list', 'Dans ma liste') : _label('My list', 'Ma liste'),
-            icon: local?['watchlist'] == true ? Icons.bookmark : Icons.bookmark_border,
+          MediaAction(label: personal?['watchlist'] == true ? _label('In my list', 'Dans ma liste') : _label('My list', 'Ma liste'),
+            icon: personal?['watchlist'] == true ? Icons.bookmark : Icons.bookmark_border,
             state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
-            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'watchlist') : null),
-          MediaAction(label: local?['favorite'] == true ? _label('Favorited', 'En favoris') : _label('Favorites', 'Favoris'),
-            icon: local?['favorite'] == true ? Icons.favorite : Icons.favorite_border,
+            onPressed: flagsReady && canChange ? () => externalFlags ? _toggleMovieFlag(item, 'watchlist') : _updateCinemaPersonal(local!, 'watchlist') : null),
+          MediaAction(label: personal?['favorite'] == true ? _label('Favorited', 'En favoris') : _label('Favorites', 'Favoris'),
+            icon: personal?['favorite'] == true ? Icons.favorite : Icons.favorite_border,
             state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
-            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'favorite') : null),
+            onPressed: flagsReady && canChange ? () => externalFlags ? _toggleMovieFlag(item, 'favorite') : _updateCinemaPersonal(local!, 'favorite') : null),
           MediaAction(label: local?['watched'] == true ? _label('Mark unwatched', 'Marquer comme non regardé') : _label('Mark watched', 'Marquer comme regardé'),
             icon: local?['watched'] == true ? Icons.check_circle : Icons.check,
             state: progressReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
@@ -1115,7 +1198,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               icon: Icons.remove_circle_outline, state: canChange ? MediaActionState.available : MediaActionState.unavailable,
               onPressed: canChange ? () => _updateCinemaPersonal(local, 'clear_resume') : null),
           MediaAction(label: _label('Download', 'Télécharger'), icon: Icons.download_outlined, state: MediaActionState.notImplemented),
-          const MediaAction(label: 'Collection', icon: Icons.collections_bookmark_outlined, state: MediaActionState.notImplemented),
+          MediaAction(label: 'Collection', icon: Icons.collections_bookmark_outlined,
+            state: details['collection_id'] is int && (details['collection_id'] as int) > 0 ? MediaActionState.available : MediaActionState.unavailable,
+            onPressed: () => _showCollection(details)),
         ]),
         const SizedBox(height: MediaDesign.space3),
         if (snapshot.connectionState != ConnectionState.done || _cinemaBusy)
