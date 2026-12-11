@@ -405,9 +405,11 @@ class MainFlutterWindow: NSWindow {
         MPNowPlayingInfoPropertyElapsedPlaybackTime: duration > 0 ? min(position, duration) : position,
         MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0.0,
         MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
-        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
-        MPNowPlayingInfoPropertyExcludeFromSuggestions: true
+        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue
       ]
+      if #available(macOS 15.0, *) {
+        info[MPNowPlayingInfoPropertyExcludeFromSuggestions] = true
+      }
       if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
       let center = MPNowPlayingInfoCenter.default()
       center.nowPlayingInfo = info
