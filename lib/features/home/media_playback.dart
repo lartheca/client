@@ -23,6 +23,7 @@ Map<String, Object?> playbackOptions(String selection, {
         'video_codecs': ['h264', 'hevc', 'av1', 'vp9', 'vp8', 'mpeg2video', 'mpeg4', 'vc1'],
         'audio_codecs': ['aac', 'ac3', 'eac3', 'dts', 'truehd', 'flac', 'opus', 'vorbis', 'mp3', 'mp2', 'pcm_s16le', 'pcm_s24le'],
         'hls': true,
+        'hls_fmp4': true,
         'hdr': false,
         'max_height': 4320,
       },
@@ -200,10 +201,12 @@ class _MediaPlaybackState extends State<MediaPlayback> {
 
   Iterable<Map<String, Object?>> get _audioTracks =>
     _tracks.where((s) => s['kind'] == 'STREAM_KIND_AUDIO');
+  bool get _sourceIsSdr => _tracks.any((s) =>
+    s['kind'] == 'STREAM_KIND_VIDEO' && s['hdr'] == false);
   Iterable<Map<String, Object?>> get _subtitleTracks =>
     _tracks.where((s) => s['kind'] == 'STREAM_KIND_SUBTITLE' &&
       (textSubtitleCodecs.contains(s['codec']) ||
-        (_allowsBitmapBurn(_selection) && bitmapSubtitleCodecs.contains(s['codec']))));
+        (_allowsBitmapBurn(_selection) && _sourceIsSdr && bitmapSubtitleCodecs.contains(s['codec']))));
   bool get _burnSubtitle => _subtitle != null && _tracks.any((s) =>
     s['index'] == _subtitle && s['kind'] == 'STREAM_KIND_SUBTITLE' && bitmapSubtitleCodecs.contains(s['codec']));
 
@@ -223,9 +226,9 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         'Saisissez une position valide dans la vidéo (HH:MM:SS).'));
       return;
     }
-    if (_burnSubtitle && start > 0) {
-      setState(() => _error = _t('Burned bitmap subtitles require playback from the beginning. Use Direct Play for local bitmap subtitles and resume.',
-        'L’incrustation des sous-titres image nécessite un départ à zéro. Utilisez Direct Play pour les sous-titres image et la reprise locale.'));
+    if (_burnSubtitle && (!_sourceIsSdr || start > 0)) {
+      setState(() => _error = _t('Burned bitmap subtitles require SDR playback from the beginning. Use Direct Play for local bitmap subtitles and resume.',
+        'L’incrustation des sous-titres image nécessite une source SDR et un départ à zéro. Utilisez Direct Play pour les sous-titres image et la reprise locale.'));
       return;
     }
     if (_selection == 'direct_stream' && start > 0) {
@@ -387,8 +390,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           ),
           if (_selection == 'auto') Text(_t('Selecting a server track can require conversion. For original audio and subtitles, choose tracks in the player.',
             'Sélectionner une piste ici peut nécessiter une conversion. Pour les pistes originales, choisissez-les dans le lecteur.'), style: Theme.of(context).textTheme.bodySmall),
-          if (_burnSubtitle) Text(_t('Bitmap subtitles are permanently rendered into the transcoded video. Start from zero; no adaptive mode.',
-            'Les sous-titres image sont incrustés dans la vidéo transcodée. Départ à zéro, sans mode adaptatif.'), style: Theme.of(context).textTheme.bodySmall),
+          if (_burnSubtitle) Text(_t('Bitmap subtitles are permanently rendered into the transcoded video. SDR, start from zero; no adaptive mode.',
+            'Les sous-titres image sont incrustés dans la vidéo transcodée. SDR, départ à zéro, sans mode adaptatif.'), style: Theme.of(context).textTheme.bodySmall),
           if (_subtitle != null && !_burnSubtitle) Text(_t('Extracted server text subtitles do not preserve image tracks or styling.',
             'Les sous-titres textuels extraits par le serveur ne préservent pas les pistes image ni leur style.'), style: Theme.of(context).textTheme.bodySmall),
         ],
