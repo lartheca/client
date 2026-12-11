@@ -180,7 +180,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
       }
       final seen = <int>{};
       final tracks = <Map<String, Object?>>[];
-      for (final stream in (data['streams'] as List).whereType<Map>()) {
+      for (final stream in (data['streams'] as List).whereType<Map<Object?, Object?>>()) {
         final index = stream['index'];
         if (index is int && index >= 0 && index < 2147483647 && seen.add(index)) {
           tracks.add(Map<String, Object?>.from(stream));
