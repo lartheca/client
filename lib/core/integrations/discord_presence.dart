@@ -69,6 +69,9 @@ class DiscordPresence {
   bool _handshaken = false;
   Future<void>? _disposal;
   bool get connected => !_closed && _socket != null && _handshaken;
+  String diagnostic = 'socket_not_found';
+  final List<String> extraDirectories;
+  DiscordPresence({this.extraDirectories = const []});
 
   Future<bool> connect() async {
     if (_closed) return false;
@@ -77,8 +80,12 @@ class DiscordPresence {
     final dirs = <String>{
       for (final name in ['XDG_RUNTIME_DIR', 'TMPDIR', 'TMP', 'TEMP'])
         if (Platform.environment[name]?.isNotEmpty == true) Platform.environment[name]!,
+      ...extraDirectories.where((d) => d.startsWith('/') && d.length <= 1024),
+      Directory.systemTemp.path,
       '/tmp',
     };
+    var permissionDenied = false;
+    var handshakeFailed = false;
     for (final dir in dirs) {
       for (var index = 0; index < 10; index++) {
         if (_closed) return false;
@@ -87,6 +94,10 @@ class DiscordPresence {
           socket = await Socket.connect(
             InternetAddress('$dir/discord-ipc-$index', type: InternetAddressType.unix),
             0, timeout: const Duration(milliseconds: 350));
+        } on SocketException catch (error) {
+          final code = error.osError?.errorCode;
+          if (code == 1 || code == 13) permissionDenied = true;
+          continue;
         } catch (_) { continue; }
         if (_closed) { socket.destroy(); return false; }
         _socket = socket;
@@ -95,10 +106,17 @@ class DiscordPresence {
           onError: (Object _) => _lost(), onDone: _lost, cancelOnError: true);
         try {
           socket.add(discordFrame(0, {'v': 1, 'client_id': discordApplicationId}));
-          if (await _ready!.future.timeout(const Duration(seconds: 3))) return !_closed;
+          if (await _ready!.future.timeout(const Duration(seconds: 3))) {
+            diagnostic = 'ready';
+            return !_closed;
+          }
         } catch (_) {}
+        handshakeFailed = true;
         await _disconnect();
       }
+    }
+    if (!diagnostic.startsWith('rpc_error_')) {
+      diagnostic = handshakeFailed ? 'handshake_failed' : permissionDenied ? 'permission_denied' : 'socket_not_found';
     }
     return false;
   }
@@ -125,6 +143,12 @@ class DiscordPresence {
         if (opcode != 1) continue;
         final data = jsonDecode(utf8.decode(raw));
         if (data is! Map) continue;
+        if (data['evt'] == 'ERROR') {
+          final detail = data['data'];
+          final code = detail is Map ? detail['code'] : null;
+          diagnostic = code is int ? 'rpc_error_'+code.toString() : 'rpc_rejected';
+          if (_ready?.isCompleted == false) _ready!.complete(false);
+        }
         if (data['evt'] == 'READY' && _ready?.isCompleted == false) {
           _handshaken = true;
           _ready!.complete(true);
@@ -163,8 +187,11 @@ class DiscordPresence {
         'args': {'pid': pid, 'activity': activity},
         'nonce': _nonce,
       }));
-      return await ack.future.timeout(const Duration(seconds: 3));
-    } catch (_) { return false; }
+      final ok = await ack.future.timeout(const Duration(seconds: 3));
+      if (ok) diagnostic = 'ready';
+      else if (!diagnostic.startsWith('rpc_error_')) diagnostic = 'activity_rejected';
+      return ok;
+    } catch (_) { diagnostic = 'activity_timeout'; return false; }
     finally { _busy = false; _ack = null; }
   }
 
