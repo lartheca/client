@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -91,10 +92,26 @@ String playbackErrorCategory(String message) {
   if (lower.contains('connection refused')) return 'connection refused';
   if (lower.contains('timed out') || lower.contains('timeout')) return 'timeout';
   if (lower.contains('protocol') && lower.contains('whitelist')) return 'protocol not allowed';
+  if (lower.contains('unable to load playlist') || lower.contains('refusing to load') ||
+      lower.contains('playlist is empty')) return 'internal playlist rejected';
+  if (lower.contains('nothing to play')) return 'no playable tracks';
+  if (lower.contains('video output') || lower.contains('videotoolbox')) return 'video output error';
   if (lower.contains('decoder') || lower.contains('codec')) return 'decoder error';
   if (lower.contains('format') || lower.contains('demux')) return 'media format error';
   if (lower.contains('failed to open') || lower.contains('loading failed')) return 'media open failed';
   return 'native player error';
+}
+
+/// Redact paths, URLs and opaque credentials before emitting debug logs.
+/// The player never receives the upstream token; redact its loopback nonce too.
+String redactPlaybackLog(String message) {
+  final clean = message
+    .replaceAll(RegExp(r'(?:https?|file|tcp)://[^\s\x22\x27<>]+', caseSensitive: false), '[url]')
+    .replaceAll(RegExp(r'/(?:Users|private|var|tmp|Volumes|home|mnt)/[^\r\n\x22\x27]+'), '[path]')
+    .replaceAll(RegExp(r'\b[0-9a-fA-F]{32,}\b'), '[id]')
+    .replaceAll(RegExp(r'(?:bearer|token=)[^\r\n,;]*', caseSensitive: false), '[credential]')
+    .replaceAll(RegExp(r'[\r\n\x00-\x1f]'), ' ');
+  return clean.length <= 240 ? clean : clean.substring(0, 240);
 }
 
 class PlaybackOutcome {
@@ -266,6 +283,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Timer? _startupTimer;
   Timer? _progressTimer;
+  Timer? _startupErrorTimer;
+  int _nativeLogCount = 0;
+  String? _lastNativeError;
   bool _closing = false;
   bool _opened = false;
   bool _mediaAttempted = false;
@@ -303,7 +323,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       });
       MediaKit.ensureInitialized();
       final player = Player(configuration: const PlayerConfiguration(
-        title: 'Lartheca', libass: true,
+        title: 'Lartheca', libass: true, logLevel: MPVLogLevel.warn,
         protocolWhitelist: ['http', 'tcp', 'crypto', 'data'],
         bufferSize: 32 * 1024 * 1024,
       ));
@@ -312,6 +332,12 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       final controller = VideoController(player,
         configuration: const VideoControllerConfiguration(hwdec: 'auto-safe'));
       _controller = controller;
+      _subscriptions.add(player.stream.log.listen((entry) {
+        if (_closing || !mounted || !const {'warn', 'error', 'fatal'}.contains(entry.level)) return;
+        if (kDebugMode && _nativeLogCount++ < 16) {
+          debugPrint('Lartheca mpv ['+redactPlaybackLog(entry.prefix)+'] '+redactPlaybackLog(entry.text));
+        }
+      }));
       final native = player.platform;
       if (native is NativePlayer) {
         // Do not load scripts, external sidecars or unsafe playlists.
@@ -320,17 +346,42 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           'sub-auto': 'no', 'audio-file-auto': 'no',
           'load-unsafe-playlists': 'no', 'network-timeout': '20',
           'cache-on-disk': 'no', 'save-position-on-quit': 'no',
-          if (widget.mode == 'direct_play') 'access-references': 'no',
+          // media_kit loads its own trusted temporary playlist first.
+          'access-references': 'yes',
         };
         for (final entry in properties.entries) {
           if (!mounted || _closing) return;
           _stage = 'configuration: '+entry.key;
           await native.setProperty(entry.key, entry.value);
         }
+        if (widget.mode == 'direct_play') {
+          // on_load runs before opening the actual media, after the trusted
+          // temporary playlist has been parsed. Keep nested media references
+          // disabled for the original file, without blocking loadlist itself.
+          native.onLoadHooks.add(() async {
+            await native.setProperty('access-references', 'no', waitForInitialization: false);
+          });
+        }
       }
       if (!mounted || _closing) return;
       _subscriptions.add(player.stream.error.listen((message) {
-        if (!_closing && mounted) _fail(playbackErrorCategory(message));
+        if (_closing || !mounted) return;
+        final diagnostic = playbackErrorCategory(message);
+        _lastNativeError = diagnostic;
+        if (kDebugMode && _nativeLogCount++ < 16) {
+          debugPrint('Lartheca mpv error: '+redactPlaybackLog(message));
+        }
+        // media_kit also emits recoverable decoder/network log messages here.
+        // Give the engine a chance to produce a frame instead of closing at
+        // the first warning (including VideoToolbox software fallback).
+        if (!_started) {
+          _startupErrorTimer ??= Timer(const Duration(seconds: 5), () {
+            if (!_closing && mounted && !_started) _fail(_lastNativeError ?? 'native player error');
+          });
+        } else {
+          setState(() => _notice = _t('Playback warning. Close and resume if playback stops.',
+            'Avertissement de lecture. Fermez puis reprenez si la lecture s’arrête.'));
+        }
       }));
       _subscriptions.add(player.stream.position.listen((position) {
         if (_closing || !_opened) return;
@@ -380,7 +431,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       unawaited(controller.waitUntilFirstFrameRendered.then((_) {
         if (mounted && !_closing && !_failed) {
           _startupTimer?.cancel();
-          setState(() => _started = true);
+          _startupErrorTimer?.cancel();
+          setState(() { _started = true; _notice = null; });
         }
       }).catchError((Object _) {}));
     } catch (_) {
@@ -392,6 +444,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     if (_failed || _closing) return;
     _failed = true;
     _diagnostic = diagnostic;
+    _startupErrorTimer?.cancel();
     debugPrint('Lartheca playback: '+widget.mode+': '+diagnostic);
     _startupTimer?.cancel();
     if (!_started) {
@@ -442,6 +495,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     if (_closing) return;
     setState(() => _closing = true);
     _startupTimer?.cancel();
+    _startupErrorTimer?.cancel();
     _progressTimer?.cancel();
     final player = _player;
     if (player != null && _opened) {
@@ -459,6 +513,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   void dispose() {
     _closing = true;
     _startupTimer?.cancel();
+    _startupErrorTimer?.cancel();
     _progressTimer?.cancel();
     for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
     _subscriptions.clear();
