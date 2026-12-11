@@ -159,6 +159,10 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   bool _managed = false;
   bool _allowHTTP = false;
   bool _enableRequests = false;
+  String _savedUrl = '';
+  List<String> _rootFolders = [];
+  Map<int, String> _qualityProfiles = {};
+  bool _loadingOptions = false;
   String? _message;
   bool get _qbit => widget.service == 'qbittorrent';
   bool get _arr => widget.service == 'sonarr' || widget.service == 'radarr';
@@ -191,6 +195,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         return;
       }
       _url.text = data['url']?.toString() ?? '';
+      _savedUrl = _url.text;
       _username.text = data['username']?.toString() ?? '';
       _root.text = data['root_folder']?.toString() ?? '';
       final quality = data['quality_profile_id'];
@@ -206,6 +211,41 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
       if (mounted) setState(() => _message = _error(null));
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _loadOptions() async {
+    if (_busy || _loadingOptions || !_configured || _url.text.trim() != _savedUrl) return;
+    setState(() { _loadingOptions = true; _message = null; });
+    try {
+      final result = await widget.transport.request('GET', '$_base/options',
+        session: widget.session, unlock: widget.unlock);
+      if (!mounted || _url.text.trim() != _savedUrl) return;
+      final data = result['body'];
+      if (result['status'] != 200 || data is! Map ||
+          data['root_folders'] is! List || data['quality_profiles'] is! List) {
+        setState(() => _message = _error(result['status']));
+        return;
+      }
+      final roots = (data['root_folders'] as List).whereType<String>().toSet().toList();
+      final profiles = <int, String>{};
+      for (final row in (data['quality_profiles'] as List).whereType<Map>()) {
+        if (row['id'] is int && row['name'] is String) {
+          profiles[row['id'] as int] = row['name'] as String;
+        }
+      }
+      setState(() {
+        _rootFolders = roots;
+        _qualityProfiles = profiles;
+        if (roots.isEmpty || profiles.isEmpty) {
+          _message = _t('Create a root folder and a quality profile in the service first.',
+            'Créez d’abord un dossier racine et un profil qualité dans le service.');
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _message = _error(null));
+    } finally {
+      if (mounted) setState(() => _loadingOptions = false);
     }
   }
 
@@ -289,7 +329,9 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
               Text(_t('Use an address reachable from the Lartheca server. In Docker, localhost means the server container.',
                 'Utilisez une adresse accessible depuis le serveur Lartheca. Dans Docker, localhost désigne le conteneur du serveur.')),
               const SizedBox(height: 12),
-              TextFormField(controller: _url, enabled: !_busy, validator: (value) {
+              TextFormField(controller: _url, enabled: !_busy && !_loadingOptions, onChanged: (_) {
+                setState(() { _rootFolders = []; _qualityProfiles = {}; });
+              }, validator: (value) {
                 final uri = Uri.tryParse(value?.trim() ?? '');
                 return uri == null || !uri.hasAuthority || uri.host.isEmpty ||
                     (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -310,10 +352,35 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
                   border: const OutlineInputBorder())),
               if (_arr) ...[
                 const SizedBox(height: 12),
-                TextFormField(controller: _root, enabled: !_busy, validator: _enableRequests ? _required : null, decoration: InputDecoration(
+                if (_configured) OutlinedButton.icon(
+                  onPressed: _busy || _loadingOptions || _url.text.trim() != _savedUrl ? null : _loadOptions,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(_t('Load folders and quality profiles', 'Charger les dossiers et profils qualité'))),
+                if (_loadingOptions) const LinearProgressIndicator(),
+                if (_rootFolders.isNotEmpty)
+                  DropdownButton<String>(
+                    isExpanded: true,
+                    hint: Text(_t('Select a root folder', 'Choisir un dossier racine')),
+                    value: _rootFolders.contains(_root.text) ? _root.text : null,
+                    items: [for (final root in _rootFolders) DropdownMenuItem(value: root, child: Text(root, overflow: TextOverflow.ellipsis))],
+                    onChanged: _busy ? null : (value) {
+                      if (value != null) setState(() => _root.text = value);
+                    },
+                  ),
+                TextFormField(controller: _root, enabled: !_busy, onChanged: (_) => setState(() {}), validator: _enableRequests ? _required : null, decoration: InputDecoration(
                   labelText: _enableRequests ? _t('Root folder', 'Dossier racine') : _t('Root folder (optional)', 'Dossier racine (facultatif)'), border: const OutlineInputBorder())),
                 const SizedBox(height: 12),
-                TextFormField(controller: _quality, enabled: !_busy, keyboardType: TextInputType.number,
+                if (_qualityProfiles.isNotEmpty)
+                  DropdownButton<int>(
+                    isExpanded: true,
+                    hint: Text(_t('Select a quality profile', 'Choisir un profil qualité')),
+                    value: _qualityProfiles.containsKey(int.tryParse(_quality.text)) ? int.tryParse(_quality.text) : null,
+                    items: [for (final entry in _qualityProfiles.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value, overflow: TextOverflow.ellipsis))],
+                    onChanged: _busy ? null : (value) {
+                      if (value != null) setState(() => _quality.text = '$value');
+                    },
+                  ),
+                TextFormField(controller: _quality, enabled: !_busy, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number,
                   validator: (value) => (_enableRequests || (value?.trim().isNotEmpty ?? false)) &&
                     ((int.tryParse(value?.trim() ?? '') ?? 0) <= 0) ? _t('Enter a positive ID.', 'Saisissez un ID positif.') : null,
                   decoration: InputDecoration(labelText: _enableRequests ? _t('Quality profile ID', 'ID du profil qualité') : _t('Quality profile ID (optional)', 'ID du profil qualité (facultatif)'), border: const OutlineInputBorder())),
