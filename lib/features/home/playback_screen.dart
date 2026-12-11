@@ -161,6 +161,8 @@ Future<Map<String, Object?>> presentMediaPlayback({
       return {'error': 'Native playback failed'};
     }
     if (response['status'] != 201) {
+      final status = response['status'];
+      debugPrint('Lartheca playback: grant rejected: '+(status is int ? 'HTTP '+status.toString() : 'native transport error'));
       // An ambiguous native result may still have allocated a grant.
       try { await transport.stopPlayback(); } catch (_) {}
       return response;
