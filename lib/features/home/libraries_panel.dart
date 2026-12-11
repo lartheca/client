@@ -206,8 +206,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       setState(() {
         _items = [];
         _cursor = null;
-        _catalogError = _t('Enable the library to browse its catalogue.',
-          'Activez la bibliothèque pour consulter son catalogue.');
+        _catalogError = _selected?['is_restricted'] == true
+          ? _t('Private reservation: catalogue access is not available.', 'Bibliothèque réservée : le catalogue privé n’est pas disponible.')
+          : _t('Enable the library to browse its catalogue.', 'Activez la bibliothèque pour consulter son catalogue.');
       });
       return;
     }
@@ -372,7 +373,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
     if (!widget.admin || id is! String || _mutating || _selected?['enabled'] == true) return;
     final confirmed = await _confirm(
       _t('Remove empty library?', 'Supprimer la bibliothèque vide ?'),
-      _t('Only an empty, disabled library can be removed. No files are deleted. For a populated library, keep it disabled to preserve progress and metadata.',
+      _selected?['is_restricted'] == true
+        ? _t('Only an empty reserved folder can be released. No files are deleted.', 'Seul un dossier réservé vide peut être libéré. Aucun fichier ne sera effacé.')
+        : _t('Only an empty, disabled library can be removed. No files are deleted. For a populated library, keep it disabled to preserve progress and metadata.',
         'Seule une bibliothèque vide et désactivée peut être supprimée. Aucun fichier ne sera effacé. Pour une bibliothèque contenant des médias, conservez-la désactivée afin de préserver les métadonnées et la progression.'));
     if (!mounted || !confirmed) return;
     await _mutate('DELETE', '$_adminPath/${Uri.encodeComponent(id)}', null, 204,
@@ -391,7 +394,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
         setState(() => _message = problem is Map && problem['title'] == 'Invalid library folders'
           ? _t('Use an existing folder inside the server media root (for example movies), without symbolic links.',
               'Utilisez un dossier existant dans la racine média du serveur (par exemple movies), sans lien symbolique.')
-          : _failure(result['status']));
+          : problem is Map && problem['title'] == 'Reserved folder is not empty'
+            ? _t('The reserved folder must be empty before removal.', 'Le dossier réservé doit être vide avant sa suppression.')
+            : _failure(result['status']));
         return;
       }
       if (remove) _back();
@@ -517,6 +522,8 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
           Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SwitchListTile(
               title: Text(_t('Library enabled', 'Bibliothèque active')),
+              subtitle: selected['is_restricted'] == true
+                ? Text(_t('Reserved and isolated from the ordinary catalogue.', 'Dossier réservé et isolé du catalogue général.')) : null,
               value: selected['enabled'] == true,
               onChanged: _mutating || selected['is_restricted'] == true || selected['media_type'] == 'legacy'
                 ? null : _setEnabled),
@@ -534,7 +541,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                 OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : () => _scan(),
                   icon: const Icon(Icons.sync), label: Text(_t('Scan and identify', 'Analyser et identifier'))),
                 OutlinedButton.icon(
-                  onPressed: _mutating || selected['enabled'] == true || selected['is_restricted'] == true ||
+                  onPressed: _mutating || selected['enabled'] == true ||
                     selected['media_type'] == 'legacy' ? null : _delete,
                   icon: const Icon(Icons.delete_outline), label: Text(_t('Delete library', 'Supprimer la bibliothèque'))),
               ],
