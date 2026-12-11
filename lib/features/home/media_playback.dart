@@ -1,10 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
 import '../../core/design/media_design.dart';
+import 'playback_screen.dart';
 
 const textSubtitleCodecs = {'subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'};
 
@@ -15,12 +15,12 @@ Map<String, Object?> playbackOptions(String selection, {
     'auto' => <String, Object?>{
       'mode': 'auto',
       'capabilities': {
-        'containers': ['mov', 'mp4'],
-        'video_codecs': ['h264'],
-        'audio_codecs': ['aac'],
+        'containers': ['matroska', 'webm', 'mov', 'mp4', 'avi', 'mpegts', 'mpeg', 'ogg'],
+        'video_codecs': ['h264', 'hevc', 'av1', 'vp9', 'vp8', 'mpeg2video', 'mpeg4', 'vc1'],
+        'audio_codecs': ['aac', 'ac3', 'eac3', 'dts', 'truehd', 'flac', 'opus', 'vorbis', 'mp3', 'mp2', 'pcm_s16le', 'pcm_s24le'],
         'hls': true,
         'hdr': false,
-        'max_height': 1080,
+        'max_height': 4320,
       },
     },
     'direct_play' || 'direct_stream' => <String, Object?>{'mode': selection},
@@ -229,12 +229,12 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         return;
       }
       final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate);
-      final result = await widget.transport.playMedia(
-        itemId: widget.itemId, options: jsonEncode(options),
+      final result = await presentMediaPlayback(
+        context: context, transport: widget.transport,
+        itemId: widget.itemId, options: options,
         session: widget.session, unlock: widget.unlock,
         title: widget.title, language: widget.language,
-        clientStartPositionMs: options.containsKey('start_position_ms') ? 0 : start,
-        sourceDurationMs: _duration,
+        startMs: start, sourceDurationMs: _duration,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
@@ -289,7 +289,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           decoration: InputDecoration(labelText: _t('Playback mode', 'Mode de lecture')),
           isExpanded: true,
           items: [
-            DropdownMenuItem(value: 'auto', child: Text(_t('Automatic', 'Automatique'))),
+            DropdownMenuItem(value: 'auto', child: Text(_t('Automatic · original preferred', 'Automatique · original prioritaire'))),
             const DropdownMenuItem(value: 'direct_play', child: Text('Direct Play')),
             const DropdownMenuItem(value: 'direct_stream', child: Text('Direct Stream')),
             for (final height in ['360', '480', '720', '1080'])
@@ -334,6 +334,9 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             icon: const Icon(Icons.tune), label: Text(_t('Load audio and subtitles', 'Charger les pistes audio et sous-titres'))),
         if (_loadingTracks) const LinearProgressIndicator(),
         if (_trackError != null) Text(_trackError!),
+        if (_tracksLoaded && _selection == 'direct_play')
+          Text(_t('Choose embedded audio and subtitles in the player without conversion.',
+            'Choisissez les pistes audio et sous-titres intégrés dans le lecteur, sans conversion.')),
         if (_tracksLoaded && _selection != 'direct_play') ...[
           const SizedBox(height: MediaDesign.space3),
           DropdownButtonFormField<int>(
@@ -359,8 +362,10 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             ],
             onChanged: _busy ? null : (v) => setState(() => _subtitle = v == -1 ? null : v),
           ),
-          if (_subtitle != null) Text(_t('Text subtitles are synchronized to the selected playback start. Styling and bitmap tracks are unsupported.',
-            'Les sous-titres textuels sont synchronisés avec la position de départ. Le style et les pistes image ne sont pas pris en charge.'), style: Theme.of(context).textTheme.bodySmall),
+          if (_selection == 'auto') Text(_t('Selecting a server track can require conversion. For original audio and subtitles, choose tracks in the player.',
+            'Sélectionner une piste ici peut nécessiter une conversion. Pour les pistes originales, choisissez-les dans le lecteur.'), style: Theme.of(context).textTheme.bodySmall),
+          if (_subtitle != null) Text(_t('Extracted server text subtitles do not preserve image tracks or styling.',
+            'Les sous-titres textuels extraits par le serveur ne préservent pas les pistes image ni leur style.'), style: Theme.of(context).textTheme.bodySmall),
         ],
       ],
       if (_busy || _loadingProgress) ...[
