@@ -7,6 +7,8 @@ class _TrackingTransport extends NativeTransport {
   int checks = 0;
   int status = 200;
   String stage = 'downloading';
+  double progress = 0.75;
+  int eta = 120;
 
   @override
   Future<Map<String, Object?>> request(String method, String path, {
@@ -25,8 +27,8 @@ class _TrackingTransport extends NativeTransport {
         'status': stage == 'file_present' ? 'file_present' : 'already_managed',
         'stage': stage, 'service': 'radarr',
         if (stage == 'downloading') ...{
-          'progress': 0.75, 'size_bytes': 4000000,
-          'remaining_bytes': 1000000, 'eta_seconds': 120,
+          'progress': progress, 'size_bytes': 4000000,
+          'remaining_bytes': 4000000 * (1 - progress), 'eta_seconds': eta,
         },
       }};
     }
@@ -50,8 +52,17 @@ void main() {
     expect(find.text('75 %'), findsOneWidget);
     expect(find.textContaining('2 min restantes'), findsOneWidget);
 
+    transport.progress = 0.8;
+    transport.eta = 505110 * 60;
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(transport.checks, 2);
+    expect(find.text('80 %'), findsOneWidget);
+    expect(find.textContaining('Temps restant indéterminé'), findsOneWidget);
+    expect(find.textContaining('505110'), findsNothing);
+
     transport.status = 503;
-    await tester.pump(const Duration(seconds: 15));
+    await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     expect(find.textContaining('valeurs affichées peuvent être anciennes'), findsOneWidget);
     transport.status = 200;
@@ -59,7 +70,7 @@ void main() {
     await tester.pump(const Duration(seconds: 15));
     await tester.pumpAndSettle();
     expect(find.text('Indexer la bibliothèque'), findsOneWidget);
-    expect(find.text('75 %'), findsNothing);
+    expect(find.text('80 %'), findsNothing);
     final checks = transport.checks;
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 30));
