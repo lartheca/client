@@ -1021,10 +1021,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
     future: _cinemaLocal, builder: (context, snapshot) {
       final local = snapshot.data;
-      final canPlay = local != null && Platform.isMacOS && !_cinemaBusy && !_personalBusy;
+      final ready = snapshot.connectionState == ConnectionState.done;
+      final canPlay = local != null && ready && Platform.isMacOS && !_cinemaBusy && !_personalBusy;
       final flagsReady = local != null && local['favorite'] is bool && local['watchlist'] is bool;
       final progressReady = local != null && local['watched'] is bool;
-      final canChange = !_personalBusy && !_cinemaBusy;
+      final canChange = ready && !_personalBusy && !_cinemaBusy;
       final resume = local?['resume_ms'];
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
@@ -1062,15 +1063,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           MediaAction(label: local?['watchlist'] == true ? _label('In my list', 'Dans ma liste') : _label('My list', 'Ma liste'),
             icon: local?['watchlist'] == true ? Icons.bookmark : Icons.bookmark_border,
             state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
-            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'watchlist') : null),
+            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local!, 'watchlist') : null),
           MediaAction(label: local?['favorite'] == true ? _label('Favorited', 'En favoris') : _label('Favorites', 'Favoris'),
             icon: local?['favorite'] == true ? Icons.favorite : Icons.favorite_border,
             state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
-            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'favorite') : null),
+            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local!, 'favorite') : null),
           MediaAction(label: local?['watched'] == true ? _label('Mark unwatched', 'Marquer comme non regardé') : _label('Mark watched', 'Marquer comme regardé'),
             icon: local?['watched'] == true ? Icons.check_circle : Icons.check,
             state: progressReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
-            onPressed: progressReady && canChange ? () => _updateCinemaPersonal(local, 'watched') : null),
+            onPressed: progressReady && canChange ? () => _updateCinemaPersonal(local!, 'watched') : null),
           if (local != null && resume is int)
             MediaAction(label: _label('Remove from continue watching', 'Retirer de « À reprendre »'),
               icon: Icons.remove_circle_outline, state: canChange ? MediaActionState.available : MediaActionState.unavailable,
@@ -1201,29 +1202,42 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                     )),
                     const Divider(height: 1),
                     const SizedBox(height: MediaDesign.space5),
-                    if (_detailTab == 0) ...[
-                      const SizedBox(height: MediaDesign.space6),
-                      Text('Synopsis',
-                        style: theme.textTheme.titleMedium),
-                      const SizedBox(height: MediaDesign.space3),
-                      Text(_detailText(data['overview']).isNotEmpty
-                        ? _detailText(data['overview']) : _detailText(item['overview']),
-                        style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
-                      const SizedBox(height: MediaDesign.space6),
-                    ],
-                    if (snapshot.connectionState != ConnectionState.done)
-                      const LinearProgressIndicator()
-                    else if (snapshot.hasError)
-                      Text(_label('Additional metadata is temporarily unavailable.', 'Les informations complémentaires sont temporairement indisponibles.'))
-                    else if (_detailTab == 0) _aboutDetails(data, item)
-                    else if (_detailTab == 1) _castShelf(_detailRows(data['cast']))
-                    else if (_detailTab == 2) _crewDetails(data)
-                    else ...[
-                      _relatedShelf(_label('Similar titles', 'Contenus similaires'), _detailRows(data['similar'])),
-                      _relatedShelf(_label('Recommendations', 'Recommandations'), _detailRows(data['recommendations'])),
-                      if (_detailRows(data['similar']).isEmpty && _detailRows(data['recommendations']).isEmpty)
-                        Text(_label('No related titles available.', 'Aucun contenu similaire disponible.')),
-                    ],
+                    AnimatedSwitcher(
+                      duration: MediaDesign.motion(context),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.topLeft,
+                        children: [...previous, if (current != null) current],
+                      ),
+                      child: SizedBox(key: ValueKey(_detailTab), width: double.infinity,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          if (_detailTab == 0) ...[
+                            const SizedBox(height: MediaDesign.space6),
+                            Text('Synopsis',
+                              style: theme.textTheme.titleMedium),
+                            const SizedBox(height: MediaDesign.space3),
+                            Text(_detailText(data['overview']).isNotEmpty
+                              ? _detailText(data['overview']) : _detailText(item['overview']),
+                              style: theme.textTheme.bodyLarge?.copyWith(height: 1.5)),
+                            const SizedBox(height: MediaDesign.space6),
+                          ],
+                          if (snapshot.connectionState != ConnectionState.done)
+                            const LinearProgressIndicator()
+                          else if (snapshot.hasError)
+                            Text(_label('Additional metadata is temporarily unavailable.', 'Les informations complémentaires sont temporairement indisponibles.'))
+                          else if (_detailTab == 0) _aboutDetails(data, item)
+                          else if (_detailTab == 1) _castShelf(_detailRows(data['cast']))
+                          else if (_detailTab == 2) _crewDetails(data)
+                          else ...[
+                            _relatedShelf(_label('Similar titles', 'Contenus similaires'), _detailRows(data['similar'])),
+                            _relatedShelf(_label('Recommendations', 'Recommandations'), _detailRows(data['recommendations'])),
+                            if (_detailRows(data['similar']).isEmpty && _detailRows(data['recommendations']).isEmpty)
+                              Text(_label('No related titles available.', 'Aucun contenu similaire disponible.')),
+                          ],
+                        ]),
+                      ),
+                    ),
                   ]),
                 )),
               ]);
