@@ -21,6 +21,7 @@ import 'libraries_panel.dart';
 import 'personalized_home.dart';
 import 'home_preferences.dart';
 import 'private_access_panel.dart';
+import 'private_unlock_panel.dart';
 import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
@@ -613,13 +614,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               final searching = query.isNotEmpty;
               final language = _effectiveLanguage;
               if (_universe == 9 && _hasPrivate) {
-                return Card(child: ListTile(
-                  leading: const Icon(Icons.lock_outline),
-                  title: Text(_accountLabel('Private space', 'Espace privé')),
-                  subtitle: Text(_accountLabel('Profile access is authorized. The private catalogue and requests are not enabled yet.',
-                    'Ce profil est autorisé. Le catalogue et les demandes privés ne sont pas encore activés.')),
-                  trailing: IconButton(onPressed: _loadPrivateAccess, icon: const Icon(Icons.refresh)),
-                ));
+                return PrivateUnlockPanel(
+                  key: ValueKey('private-${widget.profileId}'),
+                  transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, language: language,
+                );
               }
               if (!_hasMovies && !_hasSeries) {
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
