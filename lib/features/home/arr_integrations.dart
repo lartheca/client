@@ -19,7 +19,7 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
   bool _busy = false;
   int _generation = 0;
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
-  static const _services = ['prowlarr', 'sonarr', 'radarr', 'qbittorrent'];
+  static const _services = ['prowlarr', 'sonarr', 'radarr', 'qbittorrent', 'whisparr'];
 
   @override
   void initState() {
@@ -114,6 +114,8 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
                     ? _downloadStatus(_status[service]!)
                     : service == 'prowlarr'
                     ? _t('Connected · indexer management', 'Connecté · gestion des indexeurs')
+                    : service == 'whisparr'
+                    ? _t('Connected · private access not enabled', 'Connecté · accès privé non activé')
                     : _status[service]!['can_request'] == true
                       ? _t('Connected · administrator requests enabled', 'Connecté · demandes administrateur activées')
                       : _t('Connected · requests disabled or incomplete configuration', 'Connecté · demandes désactivées ou configuration incomplète')),
@@ -261,7 +263,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   Widget build(BuildContext context) {
     final name = _qbit ? 'qBittorrent' : widget.service[0].toUpperCase()+widget.service.substring(1);
     final port = switch (widget.service) {
-      'sonarr' => 8989, 'radarr' => 7878, 'prowlarr' => 9696, _ => 8080,
+      'sonarr' => 8989, 'radarr' => 7878, 'prowlarr' => 9696, 'whisparr' => 6969, _ => 8080,
     };
     return PopScope(
       canPop: !_busy,
