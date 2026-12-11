@@ -251,11 +251,17 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         setState(() => _error = _t('Adaptive HLS requires a source of at least 480p.', 'Le HLS adaptatif nécessite une source d’au moins 480p.'));
         return;
       }
+      String? sourceVideoDescription;
       for (final track in _tracks.where((s) => s['kind'] == 'STREAM_KIND_VIDEO').take(1)) {
         final width = track['width'];
         final height = track['height'];
         if (width is int && height is int && width > 0 && height > 0) {
-          debugPrint('Lartheca playback: source video $width × $height');
+          final codec = track['codec'];
+          sourceVideoDescription = [
+            '$width × $height',
+            if (codec is String && RegExp(r'^[a-zA-Z0-9_]{1,40}$').hasMatch(codec)) codec.toUpperCase(),
+          ].join(' · ');
+          debugPrint('Lartheca playback: source video '+sourceVideoDescription);
         }
       }
       final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate, burnSubtitle: _burnSubtitle);
@@ -265,6 +271,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         session: widget.session, unlock: widget.unlock,
         title: widget.title, language: widget.language,
         startMs: start, sourceDurationMs: _duration,
+        sourceVideoDescription: sourceVideoDescription,
       );
       if (!mounted) return;
       if (result['status'] != 200) {
@@ -273,6 +280,9 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             'Autorisation de lecture requise. Déverrouillez à nouveau votre profil.'),
           404 => _t('Media or playback service unavailable.', 'Média ou service de lecture indisponible.'),
           400 => _t('Playback options not supported by this server.', 'Options de lecture non prises en charge par ce serveur.'),
+          422 when result['body'] is Map && (result['body'] as Map)['diagnostic'] == 'requested quality unavailable' =>
+            _t('The requested quality is unavailable. No quality change was applied.',
+              'La qualité demandée est indisponible. Aucun changement de qualité n’a été appliqué.'),
           422 => _t('Playback is incompatible. Try a different mode or check transcoding.',
             'Lecture incompatible. Essayez un autre mode ou vérifiez le transcodage.'),
           429 => _t('Too many playback requests. Wait before trying again.',
