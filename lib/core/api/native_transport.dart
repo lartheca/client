@@ -35,26 +35,22 @@ class NativeTransport {
     return result ?? const {'error': 'Native request failed'};
   }
 
-  /// Presents the native macOS player. The native core retains the grant.
-  /// This future completes when the player closes or the start fails.
-  Future<Map<String, Object?>> playMedia({
+  /// Open one device-bound grant. Only a short-lived loopback URL is returned.
+  /// Never expose the server streaming token to the Flutter player.
+  Future<Map<String, Object?>> startPlayback({
     required String itemId,
     required String options,
     required String session,
     required String unlock,
-    required String title,
-    required String language,
-    int clientStartPositionMs = 0,
-    int? sourceDurationMs,
   }) async {
-    final result = await _channel.invokeMapMethod<String, Object?>('playMedia', {
+    final result = await _channel.invokeMapMethod<String, Object?>('playbackStart', {
       'item': itemId, 'options': options, 'session': session, 'unlock': unlock,
-      'title': title, 'language': language,
-      'clientStartPositionMs': clientStartPositionMs,
-      if (sourceDurationMs != null) 'sourceDurationMs': sourceDurationMs,
     });
     return result ?? const {'error': 'Native playback failed'};
   }
+
+  /// Abort the private listener and revoke the remote playback grant.
+  Future<void> stopPlayback() => _channel.invokeMethod<void>('playbackStop');
 
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
