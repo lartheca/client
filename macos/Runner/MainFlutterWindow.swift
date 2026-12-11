@@ -304,21 +304,99 @@ struct LarthecaShortcuts: AppShortcutsProvider {
 
 // The sheet holds the foreground playback lifecycle. Closing it immediately
 // stops local decoding and then revokes the remote playback grant.
+// Text-only WebVTT presentation. Do not interpret embedded HTML or resource URLs.
+private struct SubtitleCue {
+  let start: Double
+  let end: Double
+  let text: String
+
+  private static func seconds(_ raw: Substring) -> Double? {
+    let parts = raw.split(separator: ":")
+    guard parts.count == 2 || parts.count == 3,
+          let seconds = Double(parts.last ?? ""), seconds.isFinite, seconds >= 0, seconds < 60,
+          let minutes = Int(parts[parts.count - 2]), minutes >= 0, minutes < 60 else { return nil }
+    let hours = parts.count == 3 ? Int(parts[0]) : 0
+    guard let hours, hours >= 0, hours < 100000 else { return nil }
+    return Double(hours * 3600 + minutes * 60) + seconds
+  }
+
+  static func parse(_ data: Data) -> [SubtitleCue]? {
+    guard data.count <= 16 * 1024 * 1024,
+          let raw = String(data: data, encoding: .utf8) else { return nil }
+    let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+      .trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+    guard normalized.hasPrefix("WEBVTT") else { return nil }
+    var cues: [SubtitleCue] = []
+    for block in normalized.components(separatedBy: "\n\n").dropFirst() {
+      if cues.count >= 20000 { return nil }
+      let lines = block.components(separatedBy: "\n")
+      guard let i = lines.firstIndex(where: { $0.contains("-->") }) else { continue }
+      let timing = lines[i].components(separatedBy: "-->")
+      guard timing.count == 2,
+            let lhs = timing[0].split(whereSeparator: \.isWhitespace).first,
+            let rhs = timing[1].split(whereSeparator: \.isWhitespace).first,
+            let start = seconds(lhs), let end = seconds(rhs), start < end else { continue }
+      let text = lines.dropFirst(i + 1).joined(separator: "\n")
+        .replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "&lt;", with: "<")
+        .replacingOccurrences(of: "&gt;", with: ">")
+        .replacingOccurrences(of: "&amp;", with: "&")
+        .replacingOccurrences(of: "&nbsp;", with: " ")
+      if !text.isEmpty { cues.append(SubtitleCue(start: start, end: end, text: String(text.prefix(2000)))) }
+    }
+    return cues.sorted { $0.start < $1.start }
+  }
+}
+
 private final class PlaybackSheet: NSObject {
   let panel: NSPanel
   private let player: AVPlayer
   private let playerView = AVPlayerView()
   private let statusLabel = NSTextField(labelWithString: "")
+  private let subtitleLabel = NSTextField(wrappingLabelWithString: "")
+  private let subtitleFailureLabel: String
+  private let progressFailureLabel: String
+  private let failureLabel: String
+  private let mode: String
+  private let sourceOffsetMs: Int64
+  private let clientStartMs: Int64
+  private let sourceDurationMs: Int64?
   private var observation: NSKeyValueObservation?
-  private var onClose: ((Bool) -> Void)?
-  private var failed = false;
+  private var timeObserver: Any?
+  private var endObserver: NSObjectProtocol?
+  private var subtitleSession: URLSession?
+  private var cues: [SubtitleCue] = []
+  private var onClose: ((Bool, Int64?, Bool) -> Void)?
+  private let onProgress: (Int64, Bool, @escaping (Bool) -> Void) -> Void
+  private var failed = false
+  private var completed = false
+  private var started = false
+  private var seekPending = false
+  private var ready = false
+  private var wantsPlay = false
+  private var observedPlayback = false
+  private var lastSaveTime = ProcessInfo.processInfo.systemUptime
+  private var lastSavedPosition: Int64?
+  private var progressInFlight = false
 
-  init(url: URL, title: String, mode: String, closeLabel: String,
-       failureLabel: String, onClose: @escaping (Bool) -> Void) {
+  init(url: URL, subtitleURL: URL?, title: String, mode: String, closeLabel: String,
+       failureLabel: String, subtitleFailureLabel: String, progressFailureLabel: String,
+       sourceOffsetMs: Int64, clientStartMs: Int64, sourceDurationMs: Int64?,
+       onProgress: @escaping (Int64, Bool, @escaping (Bool) -> Void) -> Void,
+       onClose: @escaping (Bool, Int64?, Bool) -> Void) {
     player = AVPlayer(url: url)
     panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     self.onClose = onClose
+    self.onProgress = onProgress
+    self.mode = mode
+    self.failureLabel = failureLabel
+    self.subtitleFailureLabel = subtitleFailureLabel
+    self.progressFailureLabel = progressFailureLabel
+    self.sourceOffsetMs = sourceOffsetMs
+    self.clientStartMs = clientStartMs
+    self.sourceDurationMs = sourceDurationMs
     super.init()
     panel.title = title
     panel.minSize = NSSize(width: 420, height: 300)
@@ -349,26 +427,173 @@ private final class PlaybackSheet: NSObject {
       close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
       close.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
     ])
+    subtitleLabel.font = .systemFont(ofSize: 22, weight: .semibold)
+    subtitleLabel.textColor = .white
+    subtitleLabel.backgroundColor = NSColor.black.withAlphaComponent(0.82)
+    subtitleLabel.drawsBackground = true
+    subtitleLabel.alignment = .center
+    subtitleLabel.maximumNumberOfLines = 4
+    subtitleLabel.isHidden = true
+    subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
+    if let overlay = playerView.contentOverlayView {
+      overlay.addSubview(subtitleLabel)
+      NSLayoutConstraint.activate([
+        subtitleLabel.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+        subtitleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 24),
+        subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -24),
+        subtitleLabel.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -78),
+      ])
+    }
     observation = player.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-      if item.status == .failed {
-        DispatchQueue.main.async {
-          self?.failed = true
-          self?.statusLabel.stringValue = failureLabel
+      let status = item.status
+      DispatchQueue.main.async {
+        guard let self, self.onClose != nil else { return }
+        if status == .failed {
+          self.failed = true
+          self.statusLabel.stringValue = self.failureLabel
+        } else if status == .readyToPlay {
+          self.ready = true
+          self.startWhenReady()
+        }
+      }
+    }
+    timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 1000),
+      queue: .main) { [weak self] time in self?.tick(time) }
+    if let item = player.currentItem {
+      endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+        object: item, queue: .main) { [weak self] _ in
+          guard let self, self.onClose != nil, let position = self.positionMs() else { return }
+          // With a probe duration, never mark an unexpectedly truncated HLS job complete.
+          self.completed = self.sourceDurationMs.map { position >= max(0, $0 - 3000) } ?? true
+          self.observedPlayback = true
+          self.save(position, completed: self.completed, force: true)
+        }
+    }
+    if let subtitleURL { loadSubtitles(subtitleURL) }
+  }
+
+  private func startWhenReady() {
+    guard wantsPlay, ready, !started, !seekPending, onClose != nil else { return }
+    if clientStartMs == 0 {
+      started = true
+      player.play()
+      return
+    }
+    seekPending = true
+    let target = CMTime(value: clientStartMs, timescale: 1000)
+    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] ok in
+      DispatchQueue.main.async {
+        guard let self, self.onClose != nil else { return }
+        self.seekPending = false
+        if ok {
+          self.started = true
+          self.player.play()
+        } else {
+          self.failed = true
+          self.statusLabel.stringValue = self.failureLabel
         }
       }
     }
   }
 
-  func play() { player.play() }
+  func play() {
+    wantsPlay = true
+    startWhenReady()
+  }
+
+  private func loadSubtitles(_ url: URL) {
+    guard url.scheme == "http", url.host == "127.0.0.1" else { return }
+    let config = URLSessionConfiguration.ephemeral
+    config.urlCache = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.timeoutIntervalForRequest = 40
+    let session = URLSession(configuration: config)
+    subtitleSession = session
+    session.dataTask(with: url) { [weak self] data, response, _ in
+      let parsed = (response as? HTTPURLResponse)?.statusCode == 200
+        ? data.flatMap(SubtitleCue.parse) : nil
+      DispatchQueue.main.async {
+        guard let self, self.onClose != nil else { return }
+        if let parsed { self.cues = parsed }
+        else { self.statusLabel.stringValue = self.subtitleFailureLabel }
+      }
+    }.resume()
+  }
+
+  private func positionMs(_ time: CMTime? = nil) -> Int64? {
+    guard started, !seekPending, ready else { return nil }
+    let seconds = CMTimeGetSeconds(time ?? player.currentTime())
+    guard seconds.isFinite, seconds >= 0, seconds < 360000000 else { return nil }
+    let result = sourceOffsetMs + Int64((seconds * 1000).rounded())
+    return sourceDurationMs.map { min(result, $0) } ?? result
+  }
+
+  private func tick(_ time: CMTime) {
+    guard onClose != nil, let position = positionMs(time) else { return }
+    let seconds = CMTimeGetSeconds(time)
+    // Cues are on the source timeline. The server requires offset zero
+    // when an extracted subtitle track is selected.
+    if !cues.isEmpty {
+      var low = 0
+      var high = cues.count
+      while low < high {
+        let middle = (low + high) / 2
+        if cues[middle].start <= seconds { low = middle + 1 }
+        else { high = middle }
+      }
+      var active: [String] = []
+      for i in stride(from: low - 1, through: max(0, low - 64), by: -1) where i >= 0 {
+        if cues[i].end > seconds { active.insert(cues[i].text, at: 0) }
+      }
+      let text = active.joined(separator: "\n")
+      if subtitleLabel.stringValue != text { subtitleLabel.stringValue = text }
+      subtitleLabel.isHidden = text.isEmpty
+    }
+    let baseline = sourceOffsetMs + clientStartMs
+    if abs(position - baseline) >= 500 { observedPlayback = true }
+    if observedPlayback {
+      if completed && lastSavedPosition.map({ position + 3000 < $0 }) == true {
+        completed = false
+      }
+      save(position, completed: completed, force: false)
+    }
+  }
+
+  private func save(_ position: Int64, completed: Bool, force: Bool) {
+    guard !progressInFlight,
+          force || (position != lastSavedPosition &&
+            ProcessInfo.processInfo.systemUptime - lastSaveTime >= 20) else { return }
+    lastSaveTime = ProcessInfo.processInfo.systemUptime
+    progressInFlight = true
+    onProgress(position, completed) { [weak self] saved in
+      guard let self, self.onClose != nil else { return }
+      self.progressInFlight = false
+      if saved {
+        self.lastSavedPosition = position
+        if !self.failed && self.statusLabel.stringValue == self.progressFailureLabel {
+          self.statusLabel.stringValue = self.mode
+        }
+      } else if !self.failed {
+        self.statusLabel.stringValue = self.progressFailureLabel
+      }
+    }
+  }
 
   @objc func finish() {
     guard let callback = onClose else { return }
+    let position = observedPlayback || completed ? positionMs() : nil
     onClose = nil
     observation = nil
+    if let timeObserver { player.removeTimeObserver(timeObserver) }
+    timeObserver = nil
+    if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+    endObserver = nil
+    subtitleSession?.invalidateAndCancel()
+    subtitleSession = nil
     player.pause()
     player.replaceCurrentItem(with: nil)
     playerView.player = nil
-    callback(failed)
+    callback(failed, position, completed)
   }
 }
 
@@ -442,21 +667,63 @@ class MainFlutterWindow: NSWindow {
         return
       }
       let fr = args["language"] as? String == "fr"
+      let rawOptions = (args["options"] as? String ?? "").data(using: .utf8) ?? Data()
+      let options = (try? JSONSerialization.jsonObject(with: rawOptions)) as? [String: Any] ?? [:]
+      let sourceOffsetMs = max(0, (options["start_position_ms"] as? NSNumber)?.int64Value ?? 0)
+      let clientStartMs = max(0, (args["clientStartPositionMs"] as? NSNumber)?.int64Value ?? 0)
+      let sourceDurationMs = (args["sourceDurationMs"] as? NSNumber)?.int64Value
+      var subtitleURL: URL?
+      if let raw = body["subtitle_url"] as? String, let candidate = URL(string: raw),
+         candidate.scheme == "http", candidate.host == "127.0.0.1", candidate.port == url.port,
+         candidate.deletingLastPathComponent() == url.deletingLastPathComponent(),
+         candidate.lastPathComponent == "subtitles.vtt" {
+        subtitleURL = candidate
+      }
+      if options["subtitle_stream_index"] != nil && subtitleURL == nil {
+        self.transport.perform("playbackStop", args: [:]) { _ in result(["status": 422]) }
+        return
+      }
+      let item = args["item"] as? String ?? ""
+      let session = args["session"] as? String ?? ""
+      let unlock = args["unlock"] as? String ?? ""
+      let saveProgress: (Int64, Bool, @escaping (Bool) -> Void) -> Void = { [weak self] position, completed, done in
+        guard let self,
+              let data = try? JSONSerialization.data(withJSONObject: ["position": position, "completed": completed]),
+              let json = String(data: data, encoding: .utf8) else { done(false); return }
+        self.transport.perform("request", args: [
+          "method": "PUT", "path": "/api/v1/media/\(item)/progress",
+          "body": json, "session": session, "unlock": unlock,
+        ]) { response in
+          done((response as? [String: Any])?["status"] as? Int == 204)
+        }
+      }
       let label: String
       switch mode {
       case "direct_play": label = "Direct Play"
       case "direct_stream": label = "Direct Stream"
       default: label = fr ? "HLS · Transcodage" : "HLS · Transcoding"
       }
-      let sheet = PlaybackSheet(url: url, title: args["title"] as? String ?? "Lartheca",
+      let sheet = PlaybackSheet(url: url, subtitleURL: subtitleURL,
+        title: args["title"] as? String ?? "Lartheca",
         mode: label, closeLabel: fr ? "Fermer" : "Close",
         failureLabel: fr ? "Lecture interrompue. Vérifiez le serveur ou choisissez un autre mode."
-          : "Playback interrupted. Check the server or choose another mode.") { [weak self] failed in
+          : "Playback interrupted. Check the server or choose another mode.",
+        subtitleFailureLabel: fr ? "Sous-titres indisponibles." : "Subtitles unavailable.",
+        progressFailureLabel: fr ? "Progression non enregistrée. Vérifiez la connexion et le profil."
+          : "Progress not saved. Check connection and profile.",
+        sourceOffsetMs: sourceOffsetMs, clientStartMs: clientStartMs, sourceDurationMs: sourceDurationMs,
+        onProgress: saveProgress) { [weak self] failed, position, completed in
           guard let self, let active = self.playbackSheet else { result(nil); return }
           if self.attachedSheet === active.panel { self.endSheet(active.panel) }
           self.playbackSheet = nil
           self.transport.perform("playbackStop", args: [:]) { _ in
-            result(["status": failed ? 422 : 200, "body": ["mode": mode]])
+            if let position {
+              saveProgress(position, completed) { saved in
+                result(["status": failed ? 422 : 200, "body": ["mode": mode, "progress_saved": saved]])
+              }
+            } else {
+              result(["status": failed ? 422 : 200, "body": ["mode": mode]])
+            }
           }
         }
       self.playbackSheet = sheet
