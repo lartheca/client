@@ -35,6 +35,23 @@ class NativeTransport {
     return result ?? const {'error': 'Native request failed'};
   }
 
+  /// Presents the native macOS player. The native core retains the grant.
+  /// This future completes when the player closes or the start fails.
+  Future<Map<String, Object?>> playMedia({
+    required String itemId,
+    required String options,
+    required String session,
+    required String unlock,
+    required String title,
+    required String language,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, Object?>('playMedia', {
+      'item': itemId, 'options': options, 'session': session, 'unlock': unlock,
+      'title': title, 'language': language,
+    });
+    return result ?? const {'error': 'Native playback failed'};
+  }
+
   Future<bool> connect(String ticket) async =>
       await _channel.invokeMethod<bool>('connect', {'ticket': ticket}) ?? false;
 
