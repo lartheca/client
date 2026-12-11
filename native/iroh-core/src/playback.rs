@@ -73,6 +73,7 @@ struct Bridge {
     nonce: String,
     host: String,
     direct: bool,
+    subtitles: bool,
 }
 pub struct Playback {
     pub id: String,
@@ -110,6 +111,8 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     let mode = result.body["mode"].as_str().unwrap_or("").to_owned();
     let direct = mode == "direct_play";
     let asset = if direct { "file" } else { "index.m3u8" };
+    let subtitle_path = format!("/stream/{id}/subtitles.vtt");
+    let subtitles = !direct && result.body["subtitle_path"].as_str() == Some(subtitle_path.as_str());
     if !hex_id(&id) || !token_valid(&token) ||
         !matches!(mode.as_str(), "direct_play" | "direct_stream" | "hls") ||
         result.body["playback_path"].as_str() != Some(format!("/stream/{id}/{asset}").as_str()) {
@@ -120,7 +123,7 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     }
     let bridge = Arc::new(Bridge {
         endpoint: client.endpoint.clone(), address: client.address.clone(), id: id.clone(),
-        token, nonce: nonce.to_owned(), host: host.clone(), direct,
+        token, nonce: nonce.to_owned(), host: host.clone(), direct, subtitles,
     });
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
@@ -149,7 +152,8 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
         }
     });
     let url = format!("http://{host}/{nonce}/{asset}");
-    Ok((ApiResponse { status: 201, body: serde_json::json!({"url":url,"mode":mode}) },
+    let subtitle_url = if subtitles { Some(format!("http://{host}/{nonce}/subtitles.vtt")) } else { None };
+    Ok((ApiResponse { status: 201, body: serde_json::json!({"url":url,"mode":mode,"subtitle_url":subtitle_url}) },
         Some(Playback { id, session: session.to_owned(), task })))
 }
 
@@ -164,7 +168,8 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
     let Some(asset) = req.uri().path().strip_prefix(&prefix) else {
         return Ok(empty(StatusCode::NOT_FOUND));
     };
-    if !asset_allowed(asset, bridge.direct) { return Ok(empty(StatusCode::NOT_FOUND)); }
+    let is_subtitle = asset == "subtitles.vtt" && bridge.subtitles;
+    if !asset_allowed(asset, bridge.direct) && !is_subtitle { return Ok(empty(StatusCode::NOT_FOUND)); }
     let head = req.method() == Method::HEAD;
     let is_playlist = asset == "index.m3u8";
     let path = format!("/stream/{}/{asset}", bridge.id);
@@ -205,6 +210,13 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
         return Ok(builder.header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
             .header(header::CONTENT_LENGTH, text.len())
             .body(if head { full(Bytes::new()) } else { full(text) })?);
+    }
+    if is_subtitle && parts.status == StatusCode::OK && !head {
+        let bytes = tokio::time::timeout(Duration::from_secs(30),
+            Limited::new(body, 16 * 1024 * 1024).collect()).await?
+            .map_err(|_| anyhow::anyhow!("subtitle resource exceeds limit or is incomplete"))?.to_bytes();
+        return Ok(builder.header(header::CONTENT_TYPE, "text/vtt; charset=utf-8")
+            .header(header::CONTENT_LENGTH, bytes.len()).body(full(bytes))?);
     }
     for key in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE,
         header::ACCEPT_RANGES, header::RETRY_AFTER] {
