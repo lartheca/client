@@ -153,6 +153,7 @@ private final class NativeTransport: @unchecked Sendable {
       try storeSaved(["locator": try locator(), "session": session, "email": email])
       return nil
     case "clearSession":
+      if let handle, let stop = try? symbol("lartheca_playback_stop", as: PlaybackStop.self) { stop(handle) }
       if var saved = try loadSaved() {
         saved["session"] = ""
         try storeSaved(saved)
@@ -309,10 +310,11 @@ private final class PlaybackSheet: NSObject {
   private let playerView = AVPlayerView()
   private let statusLabel = NSTextField(labelWithString: "")
   private var observation: NSKeyValueObservation?
-  private var onClose: (() -> Void)?
+  private var onClose: ((Bool) -> Void)?
+  private var failed = false;
 
   init(url: URL, title: String, mode: String, closeLabel: String,
-       failureLabel: String, onClose: @escaping () -> Void) {
+       failureLabel: String, onClose: @escaping (Bool) -> Void) {
     player = AVPlayer(url: url)
     panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
       styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -350,6 +352,7 @@ private final class PlaybackSheet: NSObject {
     observation = player.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
       if item.status == .failed {
         DispatchQueue.main.async {
+          self?.failed = true
           self?.statusLabel.stringValue = failureLabel
         }
       }
@@ -365,7 +368,7 @@ private final class PlaybackSheet: NSObject {
     player.pause()
     player.replaceCurrentItem(with: nil)
     playerView.player = nil
-    callback()
+    callback(failed)
   }
 }
 
@@ -448,12 +451,12 @@ class MainFlutterWindow: NSWindow {
       let sheet = PlaybackSheet(url: url, title: args["title"] as? String ?? "Lartheca",
         mode: label, closeLabel: fr ? "Fermer" : "Close",
         failureLabel: fr ? "Lecture interrompue. Vérifiez le serveur ou choisissez un autre mode."
-          : "Playback interrupted. Check the server or choose another mode.") { [weak self] in
+          : "Playback interrupted. Check the server or choose another mode.") { [weak self] failed in
           guard let self, let active = self.playbackSheet else { result(nil); return }
-          self.endSheet(active.panel)
+          if self.attachedSheet === active.panel { self.endSheet(active.panel) }
           self.playbackSheet = nil
           self.transport.perform("playbackStop", args: [:]) { _ in
-            result(["status": 200, "body": ["mode": mode]])
+            result(["status": failed ? 422 : 200, "body": ["mode": mode]])
           }
         }
       self.playbackSheet = sheet
