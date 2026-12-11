@@ -66,7 +66,9 @@ class DiscordPresence {
   int _sequence = 0;
   bool _closed = false;
   bool _busy = false;
-  bool get connected => !_closed && _socket != null && _ready?.isCompleted == true;
+  bool _handshaken = false;
+  Future<void>? _disposal;
+  bool get connected => !_closed && _socket != null && _handshaken;
 
   Future<bool> connect() async {
     if (_closed) return false;
@@ -80,7 +82,7 @@ class DiscordPresence {
     for (final dir in dirs) {
       for (var index = 0; index < 10; index++) {
         if (_closed) return false;
-        Socket? socket;
+        final Socket socket;
         try {
           socket = await Socket.connect(
             InternetAddress('$dir/discord-ipc-$index', type: InternetAddressType.unix),
@@ -124,6 +126,7 @@ class DiscordPresence {
         final data = jsonDecode(utf8.decode(raw));
         if (data is! Map) continue;
         if (data['evt'] == 'READY' && _ready?.isCompleted == false) {
+          _handshaken = true;
           _ready!.complete(true);
         }
         if (data['nonce'] == _nonce && _ack?.isCompleted == false) {
@@ -134,6 +137,7 @@ class DiscordPresence {
   }
 
   void _lost() {
+    _handshaken = false;
     if (_ready?.isCompleted == false) _ready!.complete(false);
     if (_ack?.isCompleted == false) _ack!.complete(false);
     _socket?.destroy();
@@ -164,7 +168,9 @@ class DiscordPresence {
     finally { _busy = false; _ack = null; }
   }
 
-  Future<void> dispose() async {
+  Future<void> dispose() => _disposal ??= _disposeOnce();
+
+  Future<void> _disposeOnce() async {
     if (_closed) return;
     // Wait briefly for a prior update before clearing the same activity.
     for (var i = 0; _busy && i < 32; i++) {
