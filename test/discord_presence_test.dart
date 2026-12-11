@@ -5,6 +5,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lartheca/core/integrations/discord_presence.dart';
 
 void main() {
+  test('Unix socket paths normalize trailing separators and deduplicate', () {
+    final paths = discordSocketPaths(['/tmp/', '/tmp', 'relative'], macOS: true);
+    expect(paths.length, 10);
+    expect(paths.first, '/tmp/discord-ipc-0');
+    expect(paths.last, '/tmp/discord-ipc-9');
+  });
+
+  test('overlong and invalid Unix socket addresses are skipped', () {
+    final longPath = '/'+List.filled(110, 'a').join();
+    expect(discordSocketPaths([longPath, 'relative'], macOS: true), isEmpty);
+    expect(discordSocketPaths(['/'], macOS: true).first, '/discord-ipc-0');
+  });
+
   final now = DateTime.utc(2026, 12, 11, 12);
 
   test('private defaults omit media title and timestamps', () {
