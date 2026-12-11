@@ -826,15 +826,35 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         ));
       }
       if (!mounted || id == null) return;
-      final scan = await widget.transport.request('POST',
-        '/api/v1/admin/libraries/${Uri.encodeComponent(id)}/scan?language=${Uri.encodeQueryComponent(widget.language)}',
+      final tmdb = item['tmdb_id'];
+      final scanPath = Uri(path: '/api/v1/admin/libraries/${Uri.encodeComponent(id)}/scan',
+        queryParameters: {'language': widget.language,
+          if (type == 'movies' && tmdb is int && tmdb > 0) 'acquisition_tmdb_id': '$tmdb'}).toString();
+      final scan = await widget.transport.request('POST', scanPath,
         session: widget.session, unlock: widget.unlock);
       if (!mounted) return;
+      final report = scan['body'];
+      final local = await _resolveLocalMovie(item);
+      if (!mounted) return;
       setState(() {
-        _indexingMessage = scan['status'] == 200
-          ? _label('Library indexed. Checking local availability…', 'Bibliothèque indexée. Vérification de la disponibilité locale…')
-          : _label('Indexing not confirmed. Try again from Libraries.', 'Indexation non confirmée. Réessayez depuis Bibliothèques.');
-        _cinemaLocal = _resolveLocalMovie(item);
+        _cinemaLocal = Future.value(local);
+        if (scan['status'] != 200 || report is! Map<Object?, Object?>) {
+          _indexingMessage = _label('Indexing not confirmed. Try again from Libraries.', 'Indexation non confirmée. Réessayez depuis Bibliothèques.');
+        } else if (local != null) {
+          _indexingMessage = _label('Movie available in your library.', 'Film disponible dans votre bibliothèque.');
+        } else {
+          final errors = report['errors'] is int ? report['errors'] as int : 0;
+          final reason = switch (report['acquisition_reconciliation']) {
+            'path_not_indexed' => _label('Radarr’s file path does not match an indexed file. Check the library folder and shared storage mounts.', 'Le chemin du fichier Radarr ne correspond à aucun fichier indexé. Vérifiez le dossier de la bibliothèque et les montages de stockage.'),
+            'existing_association' || 'association_not_changed' => _label('Existing or manually excluded TMDB association preserved. Check metadata in Libraries.', 'Association TMDB existante ou exclue manuellement conservée. Vérifiez les métadonnées dans Bibliothèques.'),
+            'ambiguous' => _label('Multiple matching items; check the library.', 'Plusieurs éléments correspondent ; vérifiez la bibliothèque.'),
+            'file_unconfirmed' => _label('Radarr no longer confirms an imported file.', 'Radarr ne confirme plus la présence du fichier importé.'),
+            _ => _label('No playable local movie confirmed after indexing.', 'Aucun film local lisible confirmé après indexation.'),
+          };
+          _indexingMessage = errors > 0
+            ? '$reason ${_label("Scan errors", "Erreurs d’indexation")} : $errors.'
+            : reason;
+        }
       });
     } catch (_) {
       if (mounted) setState(() => _indexingMessage = _label('Indexing unavailable.', 'Indexation indisponible.'));
