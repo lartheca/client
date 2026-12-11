@@ -3,13 +3,13 @@
 # Only normalize the inherited token; retain actual flags and their order.
 def normalize_macos_pod_definition_tokens(tokens)
   seen_inherited = false
-  tokens.filter_map do |token|
+  tokens.each_with_object([]) do |token, result|
     if token == '$(inherited)' || token == '"$(inherited)"'
       next if seen_inherited
       seen_inherited = true
-      '$(inherited)'
+      result << '$(inherited)'
     else
-      token
+      result << token
     end
   end
 end
