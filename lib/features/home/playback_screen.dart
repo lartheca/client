@@ -666,11 +666,31 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     },
   );
 
-  Widget _playbackTools(Player player) => PopupMenuButton<String>(
+  Widget _playbackTools(Player player, {bool compact = false}) => PopupMenuButton<String>(
     icon: const Icon(Icons.more_vert),
     tooltip: _t('Playback options', 'Options de lecture'),
     onSelected: (value) {
-      if (value == 'audio') {
+      if (value == 'audio-track' || value == 'subtitle-track') {
+        showDialog<void>(context: context, builder: (context) => SimpleDialog(
+          title: Text(value == 'audio-track' ? _t('Audio track', 'Piste audio') : _t('Subtitles', 'Sous-titres')),
+          children: value == 'audio-track' ? [
+            SimpleDialogOption(onPressed: () { Navigator.pop(context); unawaited(player.setAudioTrack(AudioTrack.auto())); },
+              child: Text(_t('Automatic', 'Automatique'))),
+            for (final track in player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no'))
+              SimpleDialogOption(onPressed: () { Navigator.pop(context); unawaited(player.setAudioTrack(track)); },
+                child: Text(_trackTitle(track.title, track.language, track.id))),
+          ] : [
+            SimpleDialogOption(onPressed: () { Navigator.pop(context); unawaited(player.setSubtitleTrack(SubtitleTrack.no())); },
+              child: Text(_t('Off', 'Désactivés'))),
+            if (widget.subtitle != null)
+              SimpleDialogOption(onPressed: () { Navigator.pop(context); unawaited(player.setSubtitleTrack(SubtitleTrack.uri(widget.subtitle.toString()))); },
+                child: Text(_t('Selected server track', 'Piste serveur sélectionnée'))),
+            for (final track in player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no'))
+              SimpleDialogOption(onPressed: () { Navigator.pop(context); unawaited(player.setSubtitleTrack(track)); },
+                child: Text(_trackTitle(track.title, track.language, track.id))),
+          ],
+        ));
+      } else if (value == 'audio') {
         showDialog<void>(context: context, builder: (context) => SimpleDialog(
           title: Text(_t('Audio output', 'Sortie audio')),
           children: [
@@ -715,6 +735,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       }
     },
     itemBuilder: (_) => [
+      if (compact) PopupMenuItem(value: 'audio-track', child: Text(_t('Audio track', 'Piste audio'))),
+      if (compact && !widget.burnedSubtitles)
+        PopupMenuItem(value: 'subtitle-track', child: Text(_t('Subtitles', 'Sous-titres'))),
       PopupMenuItem(value: 'audio', child: Text(_t('Audio output', 'Sortie audio'))),
       PopupMenuItem(value: 'info', child: Text(_t('Playback information', 'Informations de lecture'))),
       if (player.platform is NativePlayer) ...[
@@ -756,7 +779,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
               icon: Icon(_floating ? Icons.open_in_full : Icons.picture_in_picture_alt),
               tooltip: _floating ? _t('Restore window', 'Agrandir la fenêtre') : _t('Floating window', 'Fenêtre flottante'),
               onPressed: _windowChanging ? null : _toggleFloating),
-          if (!_closing && _player != null && !_floating) _playbackTools(_player!),
+          if (!_closing && _player != null) _playbackTools(_player!, compact: compact),
         ]),
       ),
     );
