@@ -15,6 +15,9 @@ class _TestTransport extends NativeTransport {
   final String personalLanguage;
   final List<Uri> discoveryRequests = [];
   int? managedAge;
+  int unlockStatus = 204;
+  int unlockChecks = 0;
+  int unlockRenewals = 0;
   static const managedAccount = '11111111-1111-4111-8111-111111111111';
   static const managedProfile = '22222222-2222-4222-8222-222222222222';
 
@@ -30,6 +33,14 @@ class _TestTransport extends NativeTransport {
     String unlock = '',
   }) async {
     final uri = Uri.parse(path);
+    if (uri.path == '/api/v1/profile/unlock') {
+      if (method == 'POST') {
+        unlockRenewals++;
+        return {'status': unlockStatus == 204 ? 200 : unlockStatus};
+      }
+      unlockChecks++;
+      return {'status': unlockStatus};
+    }
     if (uri.path == '/api/v1/devices') {
       return admin
           ? {'status': 200, 'body': <Object?>[]}
@@ -127,7 +138,7 @@ class _TestTransport extends NativeTransport {
   }
 }
 
-Widget _home(_TestTransport transport) => MaterialApp(
+Widget _home(_TestTransport transport, {VoidCallback? onLock}) => MaterialApp(
   home: NativeHomeScreen(
     transport: transport,
     session: 'test-session',
@@ -136,7 +147,7 @@ Widget _home(_TestTransport transport) => MaterialApp(
     profileId: 'active-profile',
     profileAvatar: 'dog',
     email: 'alex@example.invalid',
-    onLock: () {},
+    onLock: onLock ?? () {},
     onSignOut: () async {},
   ),
 );
@@ -273,6 +284,31 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('profile unlock renews on input and locks only on confirmed denial', (tester) async {
+    final transport = _TestTransport();
+    var locks = 0;
+    await tester.pumpWidget(_home(transport, onLock: () => locks++));
+    await tester.pumpAndSettle();
+    expect(transport.unlockChecks, 1);
+    expect(transport.unlockRenewals, 0);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(transport.unlockRenewals, 1);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(transport.unlockRenewals, 1);
+    transport.unlockStatus = 503;
+    await tester.pump(const Duration(seconds: 60));
+    await tester.pumpAndSettle();
+    expect(locks, 0);
+    transport.unlockStatus = 403;
+    await tester.pump(const Duration(seconds: 60));
+    await tester.pumpAndSettle();
+    expect(locks, 1);
+    expect(transport.unlockRenewals, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('series are omitted without a visible series library and search uses personal language',
     (tester) async {
