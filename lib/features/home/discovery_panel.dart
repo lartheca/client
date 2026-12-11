@@ -47,6 +47,8 @@ class DiscoveryPanel extends StatefulWidget {
     this.scrollController,
     this.showHero = false,
     this.heroHeight = 'medium',
+    this.autoplayHero = false,
+    this.motionDuration,
     this.searchController,
     this.sectionTitle,
     this.groupedSearch = false,
@@ -64,6 +66,8 @@ class DiscoveryPanel extends StatefulWidget {
   final ScrollController? scrollController;
   final bool showHero;
   final String heroHeight;
+  final bool autoplayHero;
+  final Duration? motionDuration;
   final TextEditingController? searchController;
   final String? sectionTitle;
   final bool groupedSearch;
@@ -90,6 +94,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   int _page = 1;
   int _totalPages = 1;
   int _featuredIndex = 0;
+  Timer? _featuredTimer;
+  bool _heroHovered = false, _heroFocused = false;
+  Duration get _motion => MediaQuery.disableAnimationsOf(context) ? Duration.zero
+    : widget.motionDuration ?? MediaDesign.motion(context);
   bool _browseAll = false;
   Future<Map<Object?, Object?>>? _cinemaDetails;
   Future<Map<String, Object?>?>? _cinemaLocal;
@@ -141,11 +149,35 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     _search.addListener(_searchChanged);
     _query = _search.text.trim();
     _load();
+    _configureFeaturedTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscoveryPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.autoplayHero != widget.autoplayHero || oldWidget.showHero != widget.showHero) {
+      _configureFeaturedTimer();
+    }
+  }
+
+  void _configureFeaturedTimer() {
+    _featuredTimer?.cancel();
+    _featuredTimer = null;
+    if (!widget.showHero || !widget.autoplayHero || widget.detailItem != null) return;
+    _featuredTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (!mounted || _heroHovered || _heroFocused || _motion == Duration.zero ||
+          !_shelfMode || _query.isNotEmpty || _items.length < 2 ||
+          ModalRoute.of(context)?.isCurrent == false) return;
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+      setState(() => _featuredIndex = (_featuredIndex + 1) % _items.length.clamp(1, 5).toInt());
+    });
   }
 
   @override
   void dispose() {
     _acquisitionTimer?.cancel();
+    _featuredTimer?.cancel();
     if (widget.detailItem == null) {
       widget.scrollController?.removeListener(_maybeLoadMore);
       _debounce?.cancel();
@@ -328,7 +360,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Widget _featured(Map<Object?, Object?> item) {
     final theme = Theme.of(context);
     final count = _items.length.clamp(1, 5).toInt();
-    return LayoutBuilder(builder: (context, constraints) {
+    return MouseRegion(onEnter: (_) => _heroHovered = true, onExit: (_) => _heroHovered = false,
+      child: Focus(onFocusChange: (focused) => _heroFocused = focused,
+        child: LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth >= MediaDesign.desktop;
       final inset = wide ? MediaDesign.space7 : MediaDesign.space5;
       final minHeight = MediaDesign.homeHero(
@@ -336,7 +370,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       return ClipRRect(
         borderRadius: MediaDesign.panelCorners(theme),
         child: Stack(children: [
-          Positioned.fill(child: _art(item['backdrop_id'], backdrop: true)),
+          Positioned.fill(child: AnimatedSwitcher(duration: _motion,
+            switchInCurve: Curves.easeOutCubic,
+            layoutBuilder: (current, previous) => Stack(fit: StackFit.expand,
+              children: [...previous, if (current != null) current]),
+            child: SizedBox.expand(key: ValueKey(item['tmdb_id']), child: _art(item['backdrop_id'], backdrop: true)))),
           const Positioned.fill(child: DecoratedBox(decoration: BoxDecoration(
             gradient: LinearGradient(begin: Alignment.centerLeft,
               end: Alignment.centerRight,
@@ -358,7 +396,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: wide
                 ? constraints.maxWidth * .50 : double.infinity),
-              child: Column(mainAxisSize: MainAxisSize.min,
+              child: AnimatedSwitcher(duration: _motion,
+                child: Column(key: ValueKey(item['tmdb_id']), mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(_label('FEATURED', 'À LA UNE'),
                     style: const TextStyle(color: Colors.white70,
@@ -378,7 +417,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                   FilledButton.icon(onPressed: () => _details(item),
                     icon: const Icon(Icons.info_outline),
                     label: Text(_label('View details', 'Plus d’informations'))),
-                ]),
+                ])),
             ),
           ),
           if (count > 1) Positioned(right: MediaDesign.space3, top: MediaDesign.space3,
@@ -401,7 +440,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                   child: InkWell(
                       onTap: () => setState(() => _featuredIndex = index),
                       child: SizedBox(width: 32, height: 28,
-                        child: Center(child: Container(
+                        child: Center(child: AnimatedContainer(duration: _motion, curve: Curves.easeOutCubic,
                           width: index == _featuredIndex ? 18 : 6,
                           height: 6, decoration: BoxDecoration(
                             color: index == _featuredIndex ? Colors.white : Colors.white38,
@@ -412,7 +451,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
             ])),
         ]),
       );
-    });
+    })));
   }
 
   Widget _poster(Map<Object?, Object?> item) {
@@ -423,8 +462,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: ClipRRect(
-            borderRadius: MediaDesign.panelCorners(theme),
+          Expanded(child: MediaPosterHover(duration: _motion,
             child: Stack(fit: StackFit.expand, children: [
               _art(item['poster_id']),
               if (item['rating'] is num && (item['rating'] as num) > 0)
@@ -1290,12 +1328,16 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (!_busy && _error == null && _items.isEmpty)
           Text(_label('No titles found.', 'Aucun titre trouvé.')),
         if (_shelfMode && _items.isNotEmpty)
-          SizedBox(height: 250, child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _items.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (_, index) => SizedBox(width: MediaDesign.posterWidth, child: _poster(_items[index])),
-          ))
+          LayoutBuilder(builder: (context, constraints) {
+            final width = MediaDesign.adaptivePosterWidth(constraints.maxWidth);
+            final height = width * 1.5 + MediaQuery.textScalerOf(context).scale(64);
+            return SizedBox(height: height, child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _items.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 14),
+              itemBuilder: (_, index) => SizedBox(width: width, child: _poster(_items[index])),
+            ));
+          })
         else if (_items.isNotEmpty) LayoutBuilder(builder: (context, constraints) {
           final columns = (constraints.maxWidth / 172).floor().clamp(1, 8).toInt();
           final tileWidth = (constraints.maxWidth - (columns - 1) * 16) / columns;
