@@ -250,6 +250,13 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         setState(() => _error = _t('Adaptive HLS requires a source of at least 480p.', 'Le HLS adaptatif nécessite une source d’au moins 480p.'));
         return;
       }
+      for (final track in _tracks.where((s) => s['kind'] == 'STREAM_KIND_VIDEO').take(1)) {
+        final width = track['width'];
+        final height = track['height'];
+        if (width is int && height is int && width > 0 && height > 0) {
+          debugPrint('Lartheca playback: source video $width × $height');
+        }
+      }
       final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate, burnSubtitle: _burnSubtitle);
       final result = await presentMediaPlayback(
         context: context, transport: widget.transport,
@@ -267,6 +274,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           400 => _t('Playback options not supported by this server.', 'Options de lecture non prises en charge par ce serveur.'),
           422 => _t('Playback is incompatible. Try a different mode or check transcoding.',
             'Lecture incompatible. Essayez un autre mode ou vérifiez le transcodage.'),
+          429 => _t('Too many playback requests. Wait before trying again.',
+            'Trop de demandes de lecture. Réessayez dans quelques instants.'),
           502 => _t('The media stream could not be read. Check the playback diagnostic in the terminal.',
             'Impossible de lire le flux vidéo. Consultez le diagnostic de lecture dans le terminal.'),
           503 => _t('Media engine unavailable.', 'Moteur multimédia indisponible.'),
