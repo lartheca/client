@@ -882,6 +882,15 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     final eta = row?['eta_seconds'];
     final speed = row?['estimated_speed_bytes'];
     final episodes = row?['episodes_with_files'];
+    final warning = switch (row?['warning_code']) {
+      'client_unavailable' => _label('Download client unavailable.', 'Client de téléchargement indisponible.'),
+      'storage_full' => _label('Insufficient free storage space reported.', 'Espace disque insuffisant signalé.'),
+      'storage_permission' => _label('Storage access denied.', 'Accès au stockage refusé.'),
+      'storage_or_import_path' => _label('Storage path inaccessible or no eligible file to import.', 'Chemin de stockage inaccessible ou aucun fichier importable.'),
+      'transfer_stalled' => _label('Transfer stalled or no peers reported.', 'Transfert bloqué ou absence de pairs signalée.'),
+      'unknown' => _label('The service did not provide a recognized cause.', 'Le service ne fournit pas de cause identifiable.'),
+      _ => null,
+    };
     final facts = <String>[];
     if (size is num && remaining is num && size >= remaining && remaining >= 0) {
       facts.add('${_transferBytes(size - remaining)} / ${_transferBytes(size)}');
@@ -922,6 +931,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           const SizedBox(height: 4),
           Text('${(progress * 100).toStringAsFixed(progress > 0 && progress < 0.01 ? 2 : 0)} %'),
         ],
+        if (warning != null)
+          Text(warning, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (facts.isNotEmpty) Text(facts.join(' · ')),
         if (row?['status'] == 'file_present' && row?['stage'] == 'file_present')
           OutlinedButton.icon(
