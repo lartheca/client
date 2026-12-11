@@ -2,6 +2,7 @@
 use std::sync::Arc;
 
 mod ffi;
+mod playback;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -176,6 +177,8 @@ impl Client {
         let timeout = if method == "POST" && path.starts_with("/api/v1/admin/uploads/")
             && path.ends_with("/complete") {
             600
+        } else if method == "POST" && path.starts_with("/api/v1/media/") && path.ends_with("/playback") {
+            55
         } else if method == "POST" && path.starts_with("/api/v1/admin/libraries/")
             && path.ends_with("/scan") {
             150
