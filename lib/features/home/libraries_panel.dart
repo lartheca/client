@@ -8,6 +8,7 @@ import '../../core/design/media_design.dart';
 import 'media_upload_dialog.dart';
 import 'media_probe.dart';
 import 'media_playback.dart';
+import 'tmdb_metadata.dart';
 
 /// The library configuration is separate from the profile's visible catalogue.
 class LibrariesPanel extends StatefulWidget {
@@ -247,6 +248,23 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
   bool _container(Map<String, Object?> item) =>
       const ['series', 'season', 'artist', 'album', 'comic', 'audiobook'].contains(item['kind']);
 
+  bool _canIdentify(Map<String, Object?> item) => widget.admin &&
+    _selected?['enabled'] == true && _selected?['is_restricted'] != true &&
+    const ['movie', 'series'].contains(item['kind']) &&
+    item['parent_id'] == null && item['id'] is String;
+
+  Future<void> _identify(Map<String, Object?> item) async {
+    if (!_canIdentify(item) || _reading || _mutating) return;
+    final generation = _catalogGeneration;
+    final changed = await showDialog<bool>(
+      context: context, barrierDismissible: false,
+      builder: (_) => TMDBAssociationDialog(item: item, transport: widget.transport,
+        session: widget.session, unlock: widget.unlock, language: widget.language),
+    );
+    if (!mounted || changed != true || generation != _catalogGeneration) return;
+    await _read();
+  }
+
   void _openItem(Map<String, Object?> item) {
     if (item['id'] is! String) return;
     if (_container(item)) {
@@ -260,7 +278,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
         builder: (context) => StatefulBuilder(builder: (context, update) => PopScope(
           canPop: !playing,
           child: AlertDialog(
-          title: Text(item['title']?.toString() ?? ''),
+          title: Text(catalogueTitle(item)),
           content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -268,14 +286,17 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
               const SizedBox(height: MediaDesign.space4),
               Text(item['available'] == true ? _t('File indexed', 'Fichier indexé')
                 : _t('File unavailable', 'Fichier indisponible')),
-              if (item['overview'] is String && (item['overview'] as String).isNotEmpty) ...[
+              if (associatedTMDB(item) != null)
+                TMDBMetadataSummary(item: item, transport: widget.transport,
+                  session: widget.session, unlock: widget.unlock, language: widget.language),
+              if (associatedTMDB(item) == null && item['overview'] is String && (item['overview'] as String).isNotEmpty) ...[
                 const SizedBox(height: MediaDesign.space4),
                 Text(item['overview'] as String),
               ],
               if (const ['movie', 'episode'].contains(item['kind']))
                 MediaPlayback(transport: widget.transport, session: widget.session,
                   unlock: widget.unlock, itemId: item['id'] as String,
-                  title: item['title']?.toString() ?? '', language: widget.language,
+                  title: catalogueTitle(item), language: widget.language,
                   allowed: item['available'] == true && item['can_play'] == true,
                   onBusyChanged: (value) => update(() => playing = value)),
               if (const ['movie', 'episode'].contains(item['kind']) &&
@@ -532,23 +553,34 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
               _read();
             }, icon: const Icon(Icons.arrow_back), tooltip: _t('Parent folder', 'Niveau précédent')),
           Expanded(child: Text(_parents.isEmpty ? _t('Content', 'Contenu')
-            : _parents.last['title']?.toString() ?? '', style: theme.textTheme.titleLarge)),
+            : catalogueTitle(_parents.last), style: theme.textTheme.titleLarge)),
           IconButton(onPressed: _reading || _mutating ? null : () => _read(),
             icon: const Icon(Icons.refresh), tooltip: _t('Refresh content', 'Actualiser le contenu')),
         ]),
+        if (_parents.isNotEmpty && associatedTMDB(_parents.last) != null)
+          TMDBMetadataSummary(item: _parents.last, transport: widget.transport,
+            session: widget.session, unlock: widget.unlock, language: widget.language),
         if (_catalogError != null) Text(_catalogError!),
         if (!_reading && _catalogError == null && _items.isEmpty)
           Text(_t('No indexed content.', 'Aucun contenu indexé.')),
         for (final item in _items)
           Card(child: ListTile(
             leading: Icon(_icon(item['kind'])),
-            title: Text(item['title']?.toString() ?? ''),
+            title: Text(catalogueTitle(item)),
             subtitle: Text([
               _type(item['kind']),
-              if (item['year'] is int) '${item['year']}',
+              if (associatedTMDB(item)?['date'] case final String date when date.isNotEmpty) date,
+              if (associatedTMDB(item) == null && item['year'] is int) '${item['year']}',
+              if (associatedTMDB(item) != null) 'TMDB',
               if (!_container(item)) item['available'] == true ? _t('Indexed', 'Indexé') : _t('Unavailable', 'Indisponible'),
             ].join(' · ')),
-            trailing: const Icon(Icons.chevron_right),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (_canIdentify(item)) IconButton(
+                tooltip: _t('Identify with TMDB', 'Identifier avec TMDB'),
+                icon: Icon(associatedTMDB(item) != null ? Icons.link : Icons.manage_search),
+                onPressed: _reading || _mutating ? null : () => _identify(item)),
+              const Icon(Icons.chevron_right),
+            ]),
             onTap: _reading || _mutating ? null : () => _openItem(item))),
         if (_cursor != null) TextButton(onPressed: _reading || _mutating ? null : () => _read(more: true),
           child: Text(_t('Load more', 'Charger plus'))),
