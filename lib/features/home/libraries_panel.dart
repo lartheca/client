@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../../core/api/native_transport.dart';
+import '../../core/integrations/discord_profile_presence.dart';
 import '../../core/design/media_design.dart';
 import 'media_upload_dialog.dart';
 import 'media_probe.dart';
@@ -18,6 +19,7 @@ class LibrariesPanel extends StatefulWidget {
     required this.unlock,
     required this.language,
     this.admin = false,
+    this.discordPresence,
   });
 
   final NativeTransport transport;
@@ -25,6 +27,7 @@ class LibrariesPanel extends StatefulWidget {
   final String unlock;
   final String language;
   final bool admin;
+  final DiscordProfilePresence? discordPresence;
 
   @override
   State<LibrariesPanel> createState() => _LibrariesPanelState();
@@ -278,6 +281,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                   title: item['title']?.toString() ?? '', language: widget.language,
                   allowed: item['available'] == true && item['can_play'] == true,
                   // Profile catalogue excludes adult and restricted libraries on the server.
+                  discordPresence: widget.discordPresence,
                   discordAllowed: !widget.admin && _selected?['id'] != null &&
                     item['library_id'] == _selected?['id'] && item['can_play'] == true,
                   onBusyChanged: (value) => update(() => playing = value)),
