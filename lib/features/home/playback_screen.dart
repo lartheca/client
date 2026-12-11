@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/api/native_transport.dart';
+import 'playback_controls.dart';
 
 /// Accept only the private, per-playback endpoint issued by the native core.
 /// No server token or arbitrary URL can be supplied to the media player.
@@ -290,6 +291,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Timer? _startupErrorTimer;
   int _nativeLogCount = 0;
   bool _buffering = false;
+  bool _floating = false;
+  bool _windowChanging = false;
+  String _hardwareDecoder = '';
   String _videoSize = '';
   String? _lastNativeError;
   bool _closing = false;
@@ -483,6 +487,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           final raw = await native.getProperty(name).timeout(const Duration(seconds: 2));
           if (name == 'hwdec-current') {
             if (RegExp(r'^[a-zA-Z0-9_-]{1,40}$').hasMatch(raw)) {
+              if (mounted && !_closing && _hardwareDecoder != raw) {
+                setState(() => _hardwareDecoder = raw);
+              }
               values.add(name+'='+raw);
             }
           } else {
@@ -550,6 +557,34 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     }
   }
 
+  Future<void> _toggleFloating() async {
+    if (_closing || _windowChanging || !Platform.isMacOS) return;
+    _windowChanging = true;
+    try {
+      final next = !_floating;
+      final applied = await widget.transport.setFloatingPlayback(next);
+      if (!mounted || _closing) {
+        if (next && applied) await widget.transport.setFloatingPlayback(false);
+        return;
+      }
+      if (applied) {
+        setState(() => _floating = next);
+      } else {
+        setState(() => _notice = _t('Exit fullscreen before using the floating window.',
+          'Quittez le plein écran avant d’utiliser la fenêtre flottante.'));
+      }
+    } catch (_) {
+      if (mounted && !_closing) setState(() => _notice =
+        _t('Floating window unavailable.', 'Fenêtre flottante indisponible.'));
+    } finally { _windowChanging = false; }
+  }
+
+  Future<void> _restoreWindow() async {
+    if (!_floating && !_windowChanging) return;
+    try { await widget.transport.setFloatingPlayback(false); } catch (_) {}
+    _floating = false;
+  }
+
   Future<void> _close() async {
     if (_closing) return;
     setState(() => _closing = true);
@@ -562,6 +597,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
       try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
     }
     if (_started && _opened && _observedProgress) await _save(force: true);
+    await _restoreWindow();
     // The route owner waits for route.completed before disposing native
     // resources, so Video never sees a disposed controller during animation.
     if (mounted) Navigator.of(context).pop(PlaybackOutcome(
@@ -578,6 +614,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _performanceTimer?.cancel();
     for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
     _subscriptions.clear();
+    if (_floating || _windowChanging) unawaited(_restoreWindow());
     _player = null;
     _controller = null;
     super.dispose();
@@ -619,6 +656,49 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     },
   );
 
+  Widget _playbackTools(Player player) => PopupMenuButton<String>(
+    icon: const Icon(Icons.more_vert),
+    tooltip: _t('Playback options', 'Options de lecture'),
+    onSelected: (value) {
+      if (value == 'audio') {
+        showDialog<void>(context: context, builder: (context) => SimpleDialog(
+          title: Text(_t('Audio output', 'Sortie audio')),
+          children: [
+            for (final device in player.state.audioDevices)
+              SimpleDialogOption(onPressed: () async {
+                Navigator.pop(context);
+                try { await player.setAudioDevice(device); }
+                catch (_) {
+                  if (mounted && !_closing) setState(() => _notice =
+                    _t('Audio output unavailable.', 'Sortie audio indisponible.'));
+                }
+              }, child: Text(device.description.isEmpty ? device.name : device.description)),
+          ],
+        ));
+      } else if (value == 'info') {
+        showDialog<void>(context: context, builder: (context) => AlertDialog(
+          title: Text(_t('Playback information', 'Informations de lecture')),
+          content: Text([
+            _mode,
+            if (_videoSize.isNotEmpty) _videoSize,
+            _t('Hardware decoder: ', 'Décodeur matériel : ')+
+              (_hardwareDecoder.isEmpty ? _t('Not measured', 'Non mesuré') :
+                _hardwareDecoder == 'no' ? _t('Software', 'Logiciel') : _hardwareDecoder),
+            _t('Speed: ', 'Vitesse : ')+player.state.rate.toString()+'×',
+          ].join('\n')),
+          actions: [TextButton(onPressed: () => Navigator.pop(context),
+            child: Text(_t('Close', 'Fermer')))],
+        ));
+      }
+    },
+    itemBuilder: (_) => [
+      PopupMenuItem(value: 'audio', child: Text(_t('Audio output', 'Sortie audio'))),
+      PopupMenuItem(value: 'info', child: Text(_t('Playback information', 'Informations de lecture'))),
+      PopupMenuItem<String>(enabled: false, child: Text(_t('AirPlay video — unavailable', 'AirPlay vidéo — indisponible'))),
+      PopupMenuItem<String>(enabled: false, child: Text(_t('SharePlay — unavailable', 'SharePlay — indisponible'))),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -632,17 +712,25 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
           onPressed: _closing ? null : _close, tooltip: _t('Close', 'Fermer')),
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (_player != null && !_closing) _trackMenus(_player!),
-          if (widget.burnedSubtitles)
+          if (_player != null && !_closing && !_floating) _trackMenus(_player!),
+          if (Platform.isMacOS && !_closing)
+            IconButton(icon: Icon(_floating ? Icons.open_in_full : Icons.picture_in_picture_alt),
+              tooltip: _floating ? _t('Restore window', 'Agrandir la fenêtre') : _t('Floating window', 'Fenêtre flottante'),
+              onPressed: _windowChanging ? null : _toggleFloating),
+          if (!_floating && _player != null && !_closing) _playbackTools(_player!),
+          if (widget.burnedSubtitles && !_floating)
             Center(child: Text(_t('Burned subtitles', 'Sous-titres incrustés'))),
-          Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
+          if (!_floating) Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Center(child: Text(_videoSize.isEmpty ? _mode : '$_mode · $_videoSize'))),
         ],
       ),
       body: Column(children: [
         Expanded(child: _closing || _controller == null
           ? const Center(child: CircularProgressIndicator())
-          : Video(controller: _controller!, controls: AdaptiveVideoControls)),
+          : Video(controller: _controller!, pauseUponEnteringBackgroundMode: false,
+              controls: (state) => PlaybackControls(player: _player!, language: widget.language,
+                floating: _floating, sourceOffsetMs: widget.sourceOffsetMs,
+                onFullscreen: state.toggleFullscreen))),
         if (_notice != null)
           Padding(padding: const EdgeInsets.all(12), child: Text(_notice!,
             style: const TextStyle(color: Colors.white))),
