@@ -55,14 +55,21 @@ class _PlaybackControlsState extends State<PlaybackControls> {
   void initState() {
     super.initState();
     for (final stream in <Stream<dynamic>>[
-      _player.stream.position, _player.stream.duration, _player.stream.playing,
+      _player.stream.position, _player.stream.duration,
       _player.stream.volume, _player.stream.rate, _player.stream.buffer,
-      _player.stream.completed,
     ]) {
       _subscriptions.add(stream.listen((_) {
         if (mounted && _visible) setState(() {});
       }));
     }
+    _subscriptions.add(_player.stream.playing.listen((playing) {
+      if (!mounted) return;
+      if (!playing) _show();
+      setState(() {});
+    }));
+    _subscriptions.add(_player.stream.completed.listen((completed) {
+      if (mounted && completed) _show();
+    }));
     _show();
   }
 
