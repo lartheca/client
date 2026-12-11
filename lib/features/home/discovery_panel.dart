@@ -745,12 +745,12 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
           MediaAction(label: _label('Watch', 'Regarder'), icon: Icons.play_arrow, primary: true,
             state: canPlay ? MediaActionState.available : MediaActionState.notImplemented,
-            onPressed: canPlay ? () => _playCinema(local!) : null),
+            onPressed: canPlay ? () => _playCinema(local) : null),
           MediaAction(label: _label('Resume', 'Reprendre'), icon: Icons.play_circle_outline,
             state: canPlay && resume is int ? MediaActionState.available : MediaActionState.notImplemented,
-            onPressed: canPlay && resume is int ? () => _playCinema(local!, startMs: resume) : null),
+            onPressed: canPlay && resume is int ? () => _playCinema(local, startMs: resume) : null),
           if (local != null) OutlinedButton.icon(
-            onPressed: canPlay ? () => _cinemaSettings(local!) : null,
+            onPressed: canPlay ? () => _cinemaSettings(local) : null,
             icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
           MediaAction(label: _label('Trailer', 'Bande-annonce'), icon: Icons.movie_outlined,
             state: Platform.isMacOS && details['trailer_key'] is String &&
