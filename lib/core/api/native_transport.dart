@@ -45,11 +45,13 @@ class NativeTransport {
     required String title,
     required String language,
     int clientStartPositionMs = 0,
+    int? sourceDurationMs,
   }) async {
     final result = await _channel.invokeMapMethod<String, Object?>('playMedia', {
       'item': itemId, 'options': options, 'session': session, 'unlock': unlock,
       'title': title, 'language': language,
       'clientStartPositionMs': clientStartPositionMs,
+      if (sourceDurationMs != null) 'sourceDurationMs': sourceDurationMs,
     });
     return result ?? const {'error': 'Native playback failed'};
   }
