@@ -24,9 +24,11 @@ Uri? playbackLoopbackUri(Object? raw, {bool subtitle = false}) {
 }
 
 class PlaybackOutcome {
-  const PlaybackOutcome({this.failed = false, this.started = false, this.progressSaved});
+  const PlaybackOutcome({this.failed = false, this.started = false,
+    this.mediaAttempted = false, this.progressSaved});
   final bool failed;
   final bool started;
+  final bool mediaAttempted;
   final bool? progressSaved;
 }
 
@@ -106,6 +108,9 @@ Future<Map<String, Object?>> presentMediaPlayback({
         return {'status': 200, 'body': {'mode': mode,
           if (outcome?.progressSaved != null) 'progress_saved': outcome!.progressSaved}};
       }
+      if (!outcome.mediaAttempted) {
+        return {'error': 'Player initialization failed', 'body': {'mode': mode}};
+      }
       if (!automatic || outcome.started || mode == 'hls') {
         return {'status': 422, 'body': {'mode': mode}};
       }
@@ -165,7 +170,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Timer? _progressTimer;
   bool _closing = false;
   bool _opened = false;
+  bool _mediaAttempted = false;
   bool _started = false;
+  bool _observedProgress = false;
+  bool _initialSeekReached = false;
   bool _completed = false;
   bool _failed = false;
   bool? _progressSaved;
@@ -190,6 +198,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
 
   Future<void> _initialize() async {
     try {
+      _startupTimer = Timer(const Duration(seconds: 45), () {
+        if (!_started && !_closing && mounted) _fail();
+      });
       MediaKit.ensureInitialized();
       final player = Player(configuration: const PlayerConfiguration(
         title: 'Lartheca', libass: true,
@@ -210,6 +221,11 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         await native.setProperty('audio-file-auto', 'no');
         await native.setProperty('load-unsafe-playlists', 'no');
         await native.setProperty('network-timeout', '20');
+        await native.setProperty('cache-on-disk', 'no');
+        await native.setProperty('save-position-on-quit', 'no');
+        if (widget.mode == 'direct_play') {
+          await native.setProperty('access-references', 'no');
+        }
         await native.setProperty('msg-level', 'all=no');
       }
       if (!mounted || _closing) return;
@@ -223,23 +239,27 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         final absolute = widget.sourceOffsetMs + local;
         _position = widget.sourceDurationMs == null
           ? absolute : absolute.clamp(0, widget.sourceDurationMs!).toInt();
-        if ((local - widget.clientStartMs).abs() >= 500) _started = true;
+        if (!_initialSeekReached && (widget.clientStartMs == 0 ||
+            (local - widget.clientStartMs).abs() < 2000)) {
+          _initialSeekReached = true;
+        }
+        if (_initialSeekReached && (local - widget.clientStartMs).abs() >= 500) {
+          _observedProgress = true;
+        }
         if (_completed && widget.sourceDurationMs != null &&
             _position + 3000 < widget.sourceDurationMs!) _completed = false;
       }));
       _subscriptions.add(player.stream.completed.listen((completed) {
-        if (!completed || !_opened || _closing || !_started) return;
+        if (!completed || !_opened || _closing || !_started || !_observedProgress) return;
         final duration = widget.sourceDurationMs;
         _completed = duration != null && _position >= duration - 3000;
         unawaited(_save(force: true));
       }));
-      _startupTimer = Timer(const Duration(seconds: 45), () {
-        if (!_started && !_closing && mounted) _fail();
-      });
       _progressTimer = Timer.periodic(const Duration(seconds: 20), (_) {
         if (_started && !_closing) unawaited(_save());
       });
       setState(() {});
+      _mediaAttempted = true;
       await player.open(Media(widget.url.toString(),
         start: widget.clientStartMs > 0 ? Duration(milliseconds: widget.clientStartMs) : null),
         play: false);
@@ -289,7 +309,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   }
 
   Future<void> _save({bool force = false}) async {
-    if (!_started || (!_opened)) return;
+    if (!_started || !_opened || !_observedProgress) return;
     final pending = _saveInFlight;
     if (pending != null) {
       if (!force) return;
@@ -320,12 +340,13 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _progressTimer?.cancel();
     final player = _player;
     if (player != null) {
-      try { await player.pause(); } catch (_) {}
+      try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
     }
-    if (_started && _opened) await _save(force: true);
+    if (_started && _opened && _observedProgress) await _save(force: true);
     await _release();
     if (mounted) Navigator.of(context).pop(PlaybackOutcome(
-      failed: _failed, started: _started, progressSaved: _progressSaved));
+      failed: _failed, started: _started, mediaAttempted: _mediaAttempted,
+      progressSaved: _progressSaved));
   }
 
   Future<void> _release() async {
@@ -333,7 +354,9 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _subscriptions.clear();
     final player = _player;
     _player = null;
-    if (player != null) { try { await player.dispose(); } catch (_) {} }
+    if (player != null) {
+      try { await player.dispose().timeout(const Duration(seconds: 10)); } catch (_) {}
+    }
   }
 
   @override
