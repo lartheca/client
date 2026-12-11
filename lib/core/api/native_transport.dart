@@ -52,9 +52,6 @@ class NativeTransport {
   /// Abort the private listener and revoke the remote playback grant.
   Future<void> stopPlayback() => _channel.invokeMethod<void>('playbackStop');
 
-  Future<List<String>> discordSocketDirectories() async =>
-      await _channel.invokeListMethod<String>('discordSocketDirectories') ?? const [];
-
   /// Compact the existing macOS player window; no second stream is created.
   Future<bool> setFloatingPlayback(bool enabled) async =>
       await _channel.invokeMethod<bool>('setFloatingPlayback', {'enabled': enabled}) ?? false;
