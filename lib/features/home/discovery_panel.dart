@@ -758,9 +758,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
               ? MediaActionState.available : MediaActionState.notImplemented,
             onPressed: () async {
               try {
-                if (await widget.transport.openTrailer(details['trailer_key'] as String)) return;
+                if (await widget.transport.openTrailer(details['trailer_key'] as String, language: widget.language)) return;
               } catch (_) {}
-              if (mounted) setState(() => _cinemaError = _label('Unable to open trailer.', 'Impossible d’ouvrir la bande-annonce.'));
+              if (mounted) setState(() => _cinemaError = _label('Unable to open the in-app trailer player.', 'Impossible d’ouvrir le lecteur de bande-annonce intégré.'));
             }),
           MediaAction(label: _label('Request title', 'Demander le contenu'), icon: Icons.playlist_add,
             state: snapshot.connectionState == ConnectionState.done && local == null &&
