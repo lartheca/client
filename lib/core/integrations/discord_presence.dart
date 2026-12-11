@@ -3,7 +3,26 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
+
 const discordApplicationId = '1580867339128414301';
+
+// Development-only override: LaunchServices may not preserve the terminal's
+// TMPDIR, and a sandboxed process can receive a different Darwin temp directory.
+const _debugSocketDirectory = String.fromEnvironment('LARTHECA_DISCORD_SOCKET_DIR');
+
+List<String> discordSocketPaths(Iterable<String> directories, {required bool macOS}) {
+  final paths = <String>{};
+  for (final raw in directories) {
+    if (!raw.startsWith('/') || raw.contains('\u0000')) continue;
+    final directory = raw.replaceFirst(RegExp(r'/+$'), '');
+    for (var index = 0; index < 10; index++) {
+      final path = '$directory/discord-ipc-$index';
+      if (utf8.encode(path).length < (macOS ? 104 : 108)) paths.add(path);
+    }
+  }
+  return paths.toList(growable: false);
+}
 
 /// Local Discord IPC only. Never accepts account credentials, stream URLs,
 /// media identifiers, server paths or other private server metadata.
@@ -77,46 +96,74 @@ class DiscordPresence {
     if (_closed) return false;
     if (_socket != null) return connected;
     if (!Platform.isMacOS && !Platform.isLinux) return false;
-    final dirs = <String>{
+    final override = kDebugMode ? _debugSocketDirectory : '';
+    final dirs = override.isNotEmpty ? <String>{override} : <String>{
       for (final name in ['XDG_RUNTIME_DIR', 'TMPDIR', 'TMP', 'TEMP'])
         if (Platform.environment[name]?.isNotEmpty == true) Platform.environment[name]!,
-      ...extraDirectories.where((d) => d.startsWith('/') && d.length <= 1024),
+      ...extraDirectories,
       Directory.systemTemp.path,
       '/tmp',
     };
+    final paths = discordSocketPaths(dirs, macOS: Platform.isMacOS);
     var permissionDenied = false;
     var handshakeFailed = false;
-    for (final dir in dirs) {
-      for (var index = 0; index < 10; index++) {
-        if (_closed) return false;
-        final Socket socket;
-        try {
-          socket = await Socket.connect(
-            InternetAddress('$dir/discord-ipc-$index', type: InternetAddressType.unix),
-            0, timeout: const Duration(milliseconds: 350));
-        } on SocketException catch (error) {
-          final code = error.osError?.errorCode;
-          if (code == 1 || code == 13) permissionDenied = true;
-          continue;
-        } catch (_) { continue; }
-        if (_closed) { socket.destroy(); return false; }
-        _socket = socket;
-        _ready = Completer<bool>();
-        _subscription = socket.listen(_receive,
-          onError: (Object _) => _lost(), onDone: _lost, cancelOnError: true);
-        try {
-          socket.add(discordFrame(0, {'v': 1, 'client_id': discordApplicationId}));
-          if (await _ready!.future.timeout(const Duration(seconds: 3))) {
-            diagnostic = 'ready';
-            return !_closed;
-          }
-        } catch (_) {}
-        handshakeFailed = true;
-        await _disconnect();
+    var connectionRefused = false;
+    var timedOut = false;
+    var invalidAddress = false;
+    final errors = <int>{};
+    for (final path in paths) {
+      if (_closed) return false;
+      final Socket socket;
+      try {
+        socket = await Socket.connect(
+          InternetAddress(path, type: InternetAddressType.unix),
+          0, timeout: const Duration(milliseconds: 350));
+      } on SocketException catch (error) {
+        final code = error.osError?.errorCode;
+        if (code != null) errors.add(code);
+        if (code == 1 || code == 13) permissionDenied = true;
+        if (code == (Platform.isMacOS ? 61 : 111)) connectionRefused = true;
+        if (code == (Platform.isMacOS ? 60 : 110)) timedOut = true;
+        if (code == 22 || code == (Platform.isMacOS ? 63 : 36)) invalidAddress = true;
+        continue;
+      } on TimeoutException {
+        timedOut = true;
+        continue;
+      } on ArgumentError {
+        invalidAddress = true;
+        continue;
+      } catch (_) {
+        invalidAddress = true;
+        continue;
       }
+      if (_closed) { socket.destroy(); return false; }
+      _socket = socket;
+      _ready = Completer<bool>();
+      _subscription = socket.listen(_receive,
+        onError: (Object _) => _lost(), onDone: _lost, cancelOnError: true);
+      try {
+        socket.add(discordFrame(0, {'v': 1, 'client_id': discordApplicationId}));
+        if (await _ready!.future.timeout(const Duration(seconds: 3))) {
+          diagnostic = 'ready';
+          return !_closed;
+        }
+      } catch (_) {}
+      handshakeFailed = true;
+      await _disconnect();
     }
     if (!diagnostic.startsWith('rpc_error_')) {
-      diagnostic = handshakeFailed ? 'handshake_failed' : permissionDenied ? 'permission_denied' : 'socket_not_found';
+      diagnostic = handshakeFailed ? 'handshake_failed' :
+        permissionDenied ? 'permission_denied' :
+        connectionRefused ? 'connection_refused' :
+        timedOut ? 'socket_timeout' :
+        invalidAddress || paths.isEmpty ? 'invalid_socket_address' :
+        errors.any((code) => code != 2) ? 'socket_error' : 'socket_not_found';
+    }
+    if (kDebugMode && !_closed) {
+      final codes = errors.toList()..sort();
+      debugPrint('Lartheca Discord IPC: override='+ (override.isNotEmpty ? 'yes' : 'no')+
+        ' candidates='+paths.length.toString()+' errno='+codes.join(',')+
+        ' result='+diagnostic);
     }
     return false;
   }
