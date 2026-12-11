@@ -8,6 +8,10 @@ Every pull request that changes behavior, screens, supported platforms or depend
 
 ## [Unreleased]
 
+### Fixed
+
+- Make acquisition integration cards actionable and explain the required server-side connection configuration.
+
 ### Added
 
 - Current integration snapshot (2026-12-10): native macOS iroh pairing and Keychain sign-in, profile chooser, streaming/account/admin navigation, profile/account/device management, server branding and Theme Studio, provider credential cards with live connection tests, TMDB discovery/search/details. Local pairing, sign-in, branding and provider UI reported working. Latest discovery CI passed, graphical discovery pending. Arr menus are placeholders; playback and other platforms remain incomplete. Earlier entries describe their original stages.
