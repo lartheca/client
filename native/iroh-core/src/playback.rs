@@ -30,20 +30,52 @@ fn segment(s: &str) -> bool {
         (s.len() == 14 && s.ends_with(".m4s"))) &&
         s.as_bytes()[4..10].iter().all(u8::is_ascii_digit)
 }
-fn asset_allowed(asset: &str, direct: bool) -> bool {
+fn variant_playlist(asset: &str) -> bool {
+    matches!(asset, "low.m3u8" | "high.m3u8")
+}
+fn variant_segment(asset: &str, variant: &str) -> bool {
+    asset.strip_prefix(variant).and_then(|s| s.strip_prefix('-'))
+        .is_some_and(|s| s.ends_with(".ts") && segment(s))
+}
+fn asset_allowed(asset: &str, direct: bool, adaptive: bool) -> bool {
     if direct { asset == "file" }
-    else { asset == "index.m3u8" || asset == "init.mp4" || segment(asset) }
+    else if adaptive {
+        asset == "index.m3u8" || variant_playlist(asset)
+            || variant_segment(asset, "low") || variant_segment(asset, "high")
+    } else { asset == "index.m3u8" || asset == "init.mp4" || segment(asset) }
 }
 
 // Never pass the server's streaming token to AVPlayer, or permit a playlist
 // to point at another URL. The current engine generates only these assets.
-fn playlist(raw: &[u8], token: &str) -> anyhow::Result<String> {
+fn playlist(raw: &[u8], token: &str, asset: &str, adaptive: bool) -> anyhow::Result<String> {
     let source = std::str::from_utf8(raw)?;
     if !source.starts_with("#EXTM3U") { bail!("invalid playlist"); }
     let suffix = format!("?token={token}");
+    let master = adaptive && asset == "index.m3u8";
     let mut out = String::new();
+    let mut next_variant = false;
     for line in source.lines() {
-        if line.starts_with("#EXT-X-MAP:") {
+        if master {
+            if let Some(bandwidth) = line.strip_prefix("#EXT-X-STREAM-INF:BANDWIDTH=") {
+                if next_variant || bandwidth.parse::<u64>().ok().filter(|n| *n > 0).is_none() {
+                    bail!("unexpected variant declaration");
+                }
+                next_variant = true;
+                out.push_str(line);
+            } else if line.starts_with('#') {
+                if next_variant || !(line == "#EXTM3U" || line == "#EXT-X-INDEPENDENT-SEGMENTS" ||
+                    line.strip_prefix("#EXT-X-VERSION:").is_some_and(|v| v.parse::<u32>().is_ok())) {
+                    bail!("unexpected master tag");
+                }
+                out.push_str(line);
+            } else if !line.is_empty() {
+                let name = line.strip_suffix(&suffix).unwrap_or(line);
+                if !next_variant || !variant_playlist(name) { bail!("unexpected master resource"); }
+                out.push_str(name);
+                next_variant = false;
+            }
+        } else if line.starts_with("#EXT-X-MAP:") {
+            if adaptive { bail!("unexpected initialization asset"); }
             if line != format!("#EXT-X-MAP:URI=\"init.mp4{suffix}\"") &&
                 line != "#EXT-X-MAP:URI=\"init.mp4\"" {
                 bail!("unexpected map");
@@ -57,11 +89,15 @@ fn playlist(raw: &[u8], token: &str) -> anyhow::Result<String> {
             out.push_str(line);
         } else if !line.is_empty() {
             let name = line.strip_suffix(&suffix).unwrap_or(line);
-            if !segment(name) { bail!("unexpected segment"); }
+            let valid = if adaptive {
+                asset.strip_suffix(".m3u8").is_some_and(|variant| variant_segment(name, variant))
+            } else { segment(name) };
+            if !valid { bail!("unexpected segment"); }
             out.push_str(name);
         }
         out.push('\n');
     }
+    if next_variant { bail!("incomplete master playlist"); }
     Ok(out)
 }
 
@@ -74,6 +110,7 @@ struct Bridge {
     host: String,
     direct: bool,
     subtitles: bool,
+    adaptive: bool,
 }
 pub struct Playback {
     pub id: String,
@@ -110,6 +147,8 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     let token = result.body["streaming_token"].as_str().unwrap_or("").to_owned();
     let mode = result.body["mode"].as_str().unwrap_or("").to_owned();
     let direct = mode == "direct_play";
+    let requested: serde_json::Value = serde_json::from_str(options)?;
+    let adaptive = mode == "hls" && requested["adaptive"].as_bool() == Some(true);
     let asset = if direct { "file" } else { "index.m3u8" };
     let subtitle_path = format!("/stream/{id}/subtitles.vtt");
     let subtitles = !direct && result.body["subtitle_path"].as_str() == Some(subtitle_path.as_str());
@@ -123,7 +162,7 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     }
     let bridge = Arc::new(Bridge {
         endpoint: client.endpoint.clone(), address: client.address.clone(), id: id.clone(),
-        token, nonce: nonce.to_owned(), host: host.clone(), direct, subtitles,
+        token, nonce: nonce.to_owned(), host: host.clone(), direct, subtitles, adaptive,
     });
     let task = tokio::spawn(async move {
         let mut connections = JoinSet::new();
@@ -169,9 +208,9 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
         return Ok(empty(StatusCode::NOT_FOUND));
     };
     let is_subtitle = asset == "subtitles.vtt" && bridge.subtitles;
-    if !asset_allowed(asset, bridge.direct) && !is_subtitle { return Ok(empty(StatusCode::NOT_FOUND)); }
+    if !asset_allowed(asset, bridge.direct, bridge.adaptive) && !is_subtitle { return Ok(empty(StatusCode::NOT_FOUND)); }
     let head = req.method() == Method::HEAD;
-    let is_playlist = asset == "index.m3u8";
+    let is_playlist = asset == "index.m3u8" || (bridge.adaptive && variant_playlist(asset));
     let path = format!("/stream/{}/{asset}", bridge.id);
     let mut upstream = Request::builder()
         .method(if is_playlist { Method::GET } else { req.method().clone() })
@@ -206,7 +245,7 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
         let bytes = tokio::time::timeout(Duration::from_secs(30),
             Limited::new(body, 1024 * 1024).collect()).await?
             .map_err(|_| anyhow::anyhow!("playlist exceeds limit or is incomplete"))?.to_bytes();
-        let text = playlist(&bytes, &bridge.token)?;
+        let text = playlist(&bytes, &bridge.token, asset, bridge.adaptive)?;
         return Ok(builder.header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")
             .header(header::CONTENT_LENGTH, text.len())
             .body(if head { full(Bytes::new()) } else { full(text) })?);
@@ -233,12 +272,29 @@ mod tests {
     #[test]
     fn playlist_strips_grant_and_rejects_external_resources() {
         let src = b"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4?token=secret\"\n#EXTINF:4,\nseg-000001.m4s?token=secret\n";
-        let result = playlist(src, "secret").unwrap();
+        let result = playlist(src, "secret", "index.m3u8", false).unwrap();
         assert!(!result.contains("secret"));
         assert!(result.contains("seg-000001.m4s"));
-        assert!(playlist(b"#EXTM3U\nhttps://example.org/a.ts\n", "secret").is_err());
-        assert!(playlist(b"#EXTM3U\n#EXT-X-KEY:URI=\"https://example.org/key\"\n", "secret").is_err());
-        assert!(!asset_allowed("../file", false));
-        assert!(!asset_allowed("file", false));
+        assert!(playlist(b"#EXTM3U\nhttps://example.org/a.ts\n", "secret", "index.m3u8", false).is_err());
+        assert!(playlist(b"#EXTM3U\n#EXT-X-KEY:URI=\"https://example.org/key\"\n", "secret", "index.m3u8", false).is_err());
+        assert!(!asset_allowed("../file", false, false));
+        assert!(!asset_allowed("file", false, false));
+    }
+
+    #[test]
+    fn adaptive_playlists_allow_only_session_variants() {
+        let master = b"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nlow.m3u8?token=secret\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nhigh.m3u8?token=secret\n";
+        let result = playlist(master, "secret", "index.m3u8", true).unwrap();
+        assert!(result.contains("low.m3u8\n") && result.contains("high.m3u8\n"));
+        assert!(!result.contains("secret"));
+        assert!(playlist(master, "secret", "index.m3u8", false).is_err());
+        let low = b"#EXTM3U\n#EXTINF:4,\nlow-seg-000001.ts?token=secret\n";
+        assert!(playlist(low, "secret", "low.m3u8", true).is_ok());
+        assert!(playlist(low, "secret", "high.m3u8", true).is_err());
+        assert!(playlist(b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://evil.example/playlist.m3u8\n", "secret", "index.m3u8", true).is_err());
+        assert!(asset_allowed("low-seg-000001.ts", false, true));
+        assert!(!asset_allowed("low-seg-000001.ts", false, false));
+        assert!(!asset_allowed("low-seg-000001.m4s", false, true));
+        assert!(!asset_allowed("../low.m3u8", false, true));
     }
 }
