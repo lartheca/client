@@ -98,6 +98,10 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   String? _acquisitionMessage;
   bool _acquisitionBusy = false;
   bool _acquisitionSubmitted = false;
+  Timer? _acquisitionTimer;
+  Map<Object?, Object?>? _tracking;
+  bool _trackingStale = false;
+  bool _trackingEnabled = false;
   bool get _shelfMode => !_browseAll && (
     ((widget.showHero || widget.homeShelf) && _query.isEmpty) ||
     (widget.groupedSearch && _query.isNotEmpty));
@@ -109,6 +113,19 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
       final item = widget.detailItem!;
       _cinemaDetails = item['tmdb_id'] is int ? _fetchDetails(item) : Future.value(<Object?, Object?>{});
       _cinemaLocal = _resolveLocalMovie(item);
+      unawaited(_cinemaDetails!.then((details) {
+        if (!mounted || details['can_request'] != true) return;
+        _trackingEnabled = true;
+        unawaited(_refreshAcquisition(item, automatic: true));
+        _acquisitionTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+          if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+          final lifecycle = WidgetsBinding.instance.lifecycleState;
+          if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+          if (_tracking?['status'] != 'already_available') {
+            unawaited(_refreshAcquisition(item, automatic: true));
+          }
+        });
+      }).catchError((Object _) {}));
       return;
     }
     widget.scrollController?.addListener(_maybeLoadMore);
@@ -119,6 +136,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   @override
   void dispose() {
+    _acquisitionTimer?.cancel();
     if (widget.detailItem == null) {
       widget.scrollController?.removeListener(_maybeLoadMore);
       _debounce?.cancel();
@@ -694,35 +712,65 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
     } catch (_) {
       if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
     } finally {
-      if (mounted) setState(() => _acquisitionBusy = false);
+      if (mounted) {
+        setState(() => _acquisitionBusy = false);
+        if (_acquisitionSubmitted) unawaited(_refreshAcquisition(item));
+      }
     }
   }
 
-  Future<void> _refreshAcquisition(Map<Object?, Object?> item) async {
-    if (_acquisitionBusy) return;
+  Future<void> _refreshAcquisition(Map<Object?, Object?> item, {bool automatic = false}) async {
+    if (!mounted || _acquisitionBusy || (automatic && !_trackingEnabled)) return;
     final id = item['tmdb_id'];
     final kind = item['kind'] ?? widget.kind;
     if (id is! int || id <= 0 || !const ['movie', 'series'].contains(kind)) return;
-    setState(() { _acquisitionBusy = true; _cinemaError = null; });
+    setState(() {
+      _acquisitionBusy = true;
+      if (!automatic) _cinemaError = null;
+    });
     try {
       final result = await widget.transport.request('GET',
-        '/api/v1/acquisition/'+kind.toString()+'/'+id.toString(),
+        '/api/v1/acquisition/$kind/$id',
         session: widget.session, unlock: widget.unlock);
       if (!mounted) return;
       final data = result['body'];
       if (result['status'] != 200 || data is! Map) {
-        setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
+        setState(() {
+          _trackingStale = true;
+          if (result['status'] == 401 || result['status'] == 403) {
+            _acquisitionTimer?.cancel();
+            _trackingEnabled = false;
+            _tracking = null;
+            _acquisitionMessage = null;
+          }
+        });
         return;
       }
       final status = data['status'];
-      final message = switch (status) {
-        'not_managed' => _label('No request registered in the service.', 'Aucune demande enregistrée dans le service.'),
-        'already_managed' => _label('Managed by the acquisition service. File availability is not confirmed.', 'Titre géré par le service d’acquisition. Fichier non confirmé.'),
-        'file_present' => _label('The service reports media files. Index the library to make them accessible.', 'Le service signale des fichiers. Analysez la bibliothèque pour y accéder.'),
-        'already_available' => _label('Available in your library.', 'Disponible dans votre bibliothèque.'),
-        _ => _label('Unknown acquisition status.', 'État d’acquisition inconnu.'),
+      final stage = data['stage'];
+      final message = switch (stage) {
+        'searching' => _label('Search in progress', 'Recherche en cours'),
+        'waiting' => _label('Waiting for a compatible release or a search', 'En attente d’une version compatible ou d’une recherche'),
+        'queued' => _label('Queued for download', 'En file d’attente'),
+        'downloading' => _label('Downloading', 'Téléchargement en cours'),
+        'paused' => _label('Download paused', 'Téléchargement en pause'),
+        'importing' => _label('Waiting for import or importing', 'Importation en attente ou en cours'),
+        'import_blocked' => _label('Import blocked by the service', 'Importation bloquée par le service'),
+        'failed' => _label('Download failed', 'Échec du téléchargement'),
+        'attention' => _label('The download service reports a warning', 'Le service de téléchargement signale un avertissement'),
+        'queue_unknown' => _label('Transfer registered; state unknown', 'Transfert enregistré ; état inconnu'),
+        'tracking_unavailable' => _label('Title managed; transfer status unavailable', 'Titre géré ; suivi du transfert indisponible'),
+        _ => switch (status) {
+          'not_managed' => null,
+          'already_managed' => _label('Managed by the acquisition service', 'Titre géré par le service d’acquisition'),
+          'file_present' => _label('Media files reported by the service; library indexing required', 'Fichiers signalés par le service ; indexation de la bibliothèque nécessaire'),
+          'already_available' => _label('Available in your library', 'Disponible dans votre bibliothèque'),
+          _ => _label('Unknown acquisition status', 'État d’acquisition inconnu'),
+        },
       };
       setState(() {
+        _tracking = Map<Object?, Object?>.from(data);
+        _trackingStale = false;
         _acquisitionMessage = message;
         if (const ['already_managed', 'file_present', 'already_available'].contains(status)) {
           _acquisitionSubmitted = true;
@@ -732,10 +780,62 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         if (status == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
       });
     } catch (_) {
-      if (mounted) setState(() => _cinemaError = _label('Acquisition status unavailable.', 'État de l’acquisition indisponible.'));
+      if (mounted) setState(() => _trackingStale = true);
     } finally {
       if (mounted) setState(() => _acquisitionBusy = false);
     }
+  }
+
+  String _transferBytes(num bytes) {
+    if (bytes >= 1073741824) return '${(bytes / 1073741824).toStringAsFixed(1)} Gio';
+    return '${(bytes / 1048576).toStringAsFixed(1)} Mio';
+  }
+
+  Widget _trackingPanel() {
+    final row = _tracking;
+    final progress = row?['progress'];
+    final size = row?['size_bytes'];
+    final remaining = row?['remaining_bytes'];
+    final eta = row?['eta_seconds'];
+    final speed = row?['estimated_speed_bytes'];
+    final episodes = row?['episodes_with_files'];
+    final facts = <String>[];
+    if (size is num && remaining is num && size >= remaining && remaining >= 0) {
+      facts.add('${_transferBytes(size - remaining)} / ${_transferBytes(size)}');
+    }
+    if (speed is num && speed > 0) {
+      facts.add('≈ ${_transferBytes(speed)}/s');
+    }
+    if (eta is num && eta > 0) {
+      final minutes = (eta / 60).ceil();
+      facts.add(_label('$minutes min remaining', '$minutes min restantes'));
+    }
+    if (episodes is int && episodes > 0) {
+      facts.add(_label('$episodes episodes with files', '$episodes épisodes avec fichiers'));
+    }
+    return Card(child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(row?['status'] == 'already_available' ? Icons.check_circle_outline : Icons.download_outlined),
+          const SizedBox(width: 8),
+          Flexible(child: Text(_acquisitionMessage ?? _label('Tracking unavailable', 'Suivi indisponible'),
+            style: Theme.of(context).textTheme.titleSmall)),
+        ]),
+        if (progress is num && progress >= 0 && progress <= 1) ...[
+          const SizedBox(height: 10),
+          LinearProgressIndicator(value: progress.toDouble()),
+          const SizedBox(height: 4),
+          Text('${(progress * 100).toStringAsFixed(0)} %'),
+        ],
+        if (facts.isNotEmpty) Text(facts.join(' · ')),
+        if (_trackingStale)
+          Text(_label('Last update unavailable; displayed values may be stale.', 'Dernière actualisation indisponible ; les valeurs affichées peuvent être anciennes.')),
+        if (_trackingEnabled && row?['status'] != 'already_available')
+          Text(_label('Automatic refresh every 15 seconds while this page is open.', 'Actualisation automatique toutes les 15 secondes sur cette fiche.'),
+            style: Theme.of(context).textTheme.bodySmall),
+      ]),
+    ));
   }
 
   Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
@@ -793,7 +893,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
         else
           Text(_label('No playable local copy available.', 'Aucune copie locale accessible à la lecture.')),
         if (_acquisitionBusy) const LinearProgressIndicator(),
-        if (_acquisitionMessage != null) Text(_acquisitionMessage!),
+        if (_acquisitionMessage != null || _trackingStale) _trackingPanel(),
         if (_cinemaError != null) Text(_cinemaError!),
       ]);
     });
