@@ -158,6 +158,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   bool _configured = false;
   bool _managed = false;
   bool _allowHTTP = false;
+  bool _enableRequests = false;
   String? _message;
   bool get _qbit => widget.service == 'qbittorrent';
   bool get _arr => widget.service == 'sonarr' || widget.service == 'radarr';
@@ -199,6 +200,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         _configured = data['configured'] == true;
         _managed = data['managed_by_environment'] == true;
         _allowHTTP = data['allow_private_http'] == true;
+        _enableRequests = data['enable_requests'] == true;
       });
     } catch (_) {
       if (mounted) setState(() => _message = _error(null));
@@ -240,6 +242,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         if (_arr) 'root_folder': _root.text.trim(),
         if (_arr) 'quality_profile_id': int.tryParse(_quality.text.trim()) ?? 0,
         'allow_private_http': _allowHTTP,
+        if (_arr) 'enable_requests': _enableRequests,
       });
       final result = await widget.transport.request(method,
         '$_base/${method == 'POST' ? 'test' : 'configuration'}',
@@ -300,21 +303,25 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
                   decoration: InputDecoration(labelText: _t('Web UI username', 'Identifiant Web UI'), border: const OutlineInputBorder())),
               ],
               const SizedBox(height: 12),
-              TextFormField(controller: _credential, enabled: !_busy, validator: _required,
+              TextFormField(controller: _credential, enabled: !_busy, validator: _configured ? null : _required,
                 obscureText: true, autocorrect: false, enableSuggestions: false,
                 decoration: InputDecoration(labelText: _qbit ? _t('Web UI password', 'Mot de passe Web UI') : _t('API key', 'Clé API'),
-                  helperText: _configured ? _t('Re-enter the credential to modify or test.', 'Ressaisissez le secret pour modifier ou tester.') : null,
+                  helperText: _configured ? _t('Leave blank to keep the saved credential if the address is unchanged.', 'Laissez vide pour conserver la clé si l’adresse reste identique.') : null,
                   border: const OutlineInputBorder())),
               if (_arr) ...[
                 const SizedBox(height: 12),
-                TextFormField(controller: _root, enabled: !_busy, decoration: InputDecoration(
-                  labelText: _t('Root folder (optional)', 'Dossier racine (facultatif)'), border: const OutlineInputBorder())),
+                TextFormField(controller: _root, enabled: !_busy, validator: _enableRequests ? _required : null, decoration: InputDecoration(
+                  labelText: _enableRequests ? _t('Root folder', 'Dossier racine') : _t('Root folder (optional)', 'Dossier racine (facultatif)'), border: const OutlineInputBorder())),
                 const SizedBox(height: 12),
                 TextFormField(controller: _quality, enabled: !_busy, keyboardType: TextInputType.number,
-                  validator: (value) => value != null && value.trim().isNotEmpty &&
-                    ((int.tryParse(value.trim()) ?? 0) <= 0) ? _t('Enter a positive ID.', 'Saisissez un ID positif.') : null,
-                  decoration: InputDecoration(labelText: _t('Quality profile ID (optional)', 'ID du profil qualité (facultatif)'), border: const OutlineInputBorder())),
+                  validator: (value) => (_enableRequests || (value?.trim().isNotEmpty ?? false)) &&
+                    ((int.tryParse(value?.trim() ?? '') ?? 0) <= 0) ? _t('Enter a positive ID.', 'Saisissez un ID positif.') : null,
+                  decoration: InputDecoration(labelText: _enableRequests ? _t('Quality profile ID', 'ID du profil qualité') : _t('Quality profile ID (optional)', 'ID du profil qualité (facultatif)'), border: const OutlineInputBorder())),
               ],
+              if (_arr) SwitchListTile(contentPadding: EdgeInsets.zero, value: _enableRequests,
+                onChanged: _busy ? null : (value) => setState(() => _enableRequests = value),
+                title: Text(_t('Enable administrator requests', 'Autoriser les demandes de contenu')),
+                subtitle: Text(_t('Select an existing root folder and quality profile in the service. Only authorized content may be requested.', 'Renseignez un dossier racine et un profil qualité existants dans le service. Demandez uniquement les contenus autorisés.'))),
               CheckboxListTile(contentPadding: EdgeInsets.zero, value: _allowHTTP,
                 onChanged: _busy ? null : (value) => setState(() => _allowHTTP = value ?? false),
                 title: Text(_t('Allow HTTP on a trusted private network', 'Autoriser HTTP sur un réseau privé de confiance')),
