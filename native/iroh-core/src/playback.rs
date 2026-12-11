@@ -5,7 +5,7 @@ use anyhow::{Context, bail};
 use http_body_util::{BodyExt, Empty, Full, Limited, combinators::UnsyncBoxBody};
 use hyper::{Request, Response, StatusCode, Method, body::{Bytes, Incoming}, header, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use iroh::{Endpoint, EndpointAddr};
+use iroh::endpoint::Connection;
 use tokio::{net::TcpListener, task::{JoinHandle, JoinSet}};
 use crate::{Client, ApiResponse};
 
@@ -108,8 +108,7 @@ fn playlist(raw: &[u8], token: &str, asset: &str, adaptive: bool, hevc: bool) ->
 }
 
 struct Bridge {
-    endpoint: Endpoint,
-    address: EndpointAddr,
+    connection: Connection,
     id: String,
     token: String,
     nonce: String,
@@ -124,14 +123,19 @@ struct Bridge {
 pub struct Playback {
     pub id: String,
     session: String,
+    connection: Connection,
     task: JoinHandle<()>,
 }
 impl Drop for Playback {
-    fn drop(&mut self) { self.task.abort(); }
+    fn drop(&mut self) {
+        self.task.abort();
+        self.connection.close(0u32.into(), b"");
+    }
 }
 impl Playback {
     pub async fn stop(mut self, client: &Client) {
         self.task.abort();
+        self.connection.close(0u32.into(), b"");
         let _ = (&mut self.task).await;
         let _ = tokio::time::timeout(Duration::from_secs(8),
             client.request("DELETE", &format!("/api/v1/playback/{}", self.id), "", &self.session, "")).await;
@@ -147,6 +151,11 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     // Reserve a private port first; no public bind or external route.
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let host = listener.local_addr()?.to_string();
+    // A dedicated QUIC connection amortizes the handshake and congestion
+    // ramp-up across all range requests and HLS segments in this grant.
+    let connection = tokio::time::timeout(Duration::from_secs(30),
+        client.endpoint.connect(client.address.clone(), b"lartheca/1"))
+        .await.context("media connection timeout")??;
     let result = client.request("POST", &format!("/api/v1/media/{item}/playback"),
         options, session, unlock).await?;
     if result.status != 201 {
@@ -171,7 +180,7 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
         bail!("invalid playback grant");
     }
     let bridge = Arc::new(Bridge {
-        endpoint: client.endpoint.clone(), address: client.address.clone(), id: id.clone(),
+        connection: connection.clone(), id: id.clone(),
         token, nonce: nonce.to_owned(), host: host.clone(), direct, subtitles, adaptive, hevc,
         #[cfg(debug_assertions)]
         diagnostic_count: std::sync::atomic::AtomicUsize::new(0),
@@ -214,7 +223,7 @@ pub async fn start(client: &Client, item: &str, options: &str, session: &str,
     let url = format!("http://{host}/{nonce}/{asset}");
     let subtitle_url = if subtitles { Some(format!("http://{host}/{nonce}/subtitles.vtt")) } else { None };
     Ok((ApiResponse { status: 201, body: serde_json::json!({"url":url,"mode":mode,"subtitle_url":subtitle_url}) },
-        Some(Playback { id, session: session.to_owned(), task })))
+        Some(Playback { id, session: session.to_owned(), connection, task })))
 }
 
 async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<Response<Body>> {
@@ -250,7 +259,7 @@ async fn forward(req: Request<Incoming>, bridge: Arc<Bridge>) -> anyhow::Result<
     }
     let upstream = upstream.body(Empty::<Bytes>::new())?;
     let remote = tokio::time::timeout(Duration::from_secs(30), async {
-        let conn = bridge.endpoint.connect(bridge.address.clone(), b"lartheca/1").await?;
+        let conn = bridge.connection.clone();
         let (send, recv) = conn.open_bi().await?;
         let io = TokioIo::new(tokio::io::join(recv, send));
         let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await?;
