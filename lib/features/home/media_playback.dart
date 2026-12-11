@@ -9,7 +9,7 @@ import '../../core/design/media_design.dart';
 const textSubtitleCodecs = {'subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'};
 
 Map<String, Object?> playbackOptions(String selection, {
-  int? audioIndex, int? subtitleIndex, int startMs = 0,
+  int? audioIndex, int? subtitleIndex, int startMs = 0, int? bitrate,
 }) {
   final base = switch (selection) {
     'auto' => <String, Object?>{
@@ -32,13 +32,16 @@ Map<String, Object?> playbackOptions(String selection, {
     },
     _ => throw ArgumentError('Unknown playback selection'),
   };
-  if (startMs < 0 ||
+  if (startMs < 0 || (selection == 'direct_stream' && startMs != 0) ||
+      (bitrate != null && (bitrate < 500000 || bitrate > 12000000 ||
+        (base['mode'] != 'auto' && base['mode'] != 'hls'))) ||
       (selection == 'direct_play' && (audioIndex != null || subtitleIndex != null)) ||
       (subtitleIndex != null && startMs != 0) ||
       (audioIndex != null && (audioIndex < 0 || audioIndex > 2147483646)) ||
       (subtitleIndex != null && (subtitleIndex < 0 || subtitleIndex > 2147483646))) {
     throw ArgumentError('Incompatible playback options');
   }
+  if (bitrate != null) base['max_bitrate_bps'] = bitrate;
   if (audioIndex != null) base['audio_stream_index'] = audioIndex;
   if (subtitleIndex != null) base['subtitle_stream_index'] = subtitleIndex;
   if (startMs > 0 && (base['mode'] == 'auto' || base['mode'] == 'hls')) {
@@ -100,6 +103,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
   int? _duration;
   int? _audio;
   int? _subtitle;
+  int? _bitrate;
   List<Map<String, Object?>> _tracks = [];
   final _position = TextEditingController();
   String? _error;
@@ -201,6 +205,11 @@ class _MediaPlaybackState extends State<MediaPlayback> {
         'Saisissez une position valide dans la vidéo (HH:MM:SS).'));
       return;
     }
+    if (_selection == 'direct_stream' && start > 0) {
+      setState(() => _error = _t('Use automatic or transcoded HLS to start Direct Stream at an offset.',
+        'Choisissez le mode automatique ou HLS transcodé pour démarrer à une position choisie.'));
+      return;
+    }
     if (_subtitle != null && start > 0) {
       setState(() => _error = _t('Server text subtitles require starting from zero.',
         'Les sous-titres du serveur nécessitent un démarrage à zéro.'));
@@ -209,7 +218,7 @@ class _MediaPlaybackState extends State<MediaPlayback> {
     setState(() { _busy = true; _error = null; });
     widget.onBusyChanged?.call(true);
     try {
-      final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start);
+      final options = playbackOptions(_selection, audioIndex: _audio, subtitleIndex: _subtitle, startMs: start, bitrate: _bitrate);
       final result = await widget.transport.playMedia(
         itemId: widget.itemId, options: jsonEncode(options),
         session: widget.session, unlock: widget.unlock,
@@ -281,10 +290,24 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             if (value != null) setState(() {
               _selection = value;
               if (value == 'direct_play') { _audio = null; _subtitle = null; }
+              if (value == 'direct_play' || value == 'direct_stream') _bitrate = null;
             });
           },
         ),
         const SizedBox(height: MediaDesign.space3),
+        if (_selection != 'direct_play' && _selection != 'direct_stream') ...[
+          DropdownButtonFormField<int>(
+            initialValue: _bitrate ?? 0, isExpanded: true,
+            decoration: InputDecoration(labelText: _t('Maximum bitrate', 'Débit maximal')),
+            items: [
+              DropdownMenuItem(value: 0, child: Text(_t('Server default', 'Par défaut serveur'))),
+              for (final rate in [500000, 800000, 1500000, 3000000, 6000000, 8000000, 12000000])
+                DropdownMenuItem(value: rate, child: Text('${rate / 1000000} Mbit/s')),
+            ],
+            onChanged: _busy ? null : (v) => setState(() => _bitrate = v == 0 ? null : v),
+          ),
+          const SizedBox(height: MediaDesign.space3),
+        ],
         TextField(controller: _position, enabled: !_busy,
           keyboardType: TextInputType.datetime,
           decoration: InputDecoration(labelText: _t('Start position (HH:MM:SS)', 'Position de départ (HH:MM:SS)'),
