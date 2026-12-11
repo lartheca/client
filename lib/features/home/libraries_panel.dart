@@ -398,21 +398,22 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
     }
   }
 
-  Future<void> _scan() async {
+  Future<void> _scan({bool afterImport = false}) async {
     final id = _selected?['id'];
-    if (!widget.admin || id is! String || _mutating || !_canScan) return;
-    setState(() { _mutating = true; _report = null; _message = null; });
+    if (!widget.admin || id is! String || (_mutating && !afterImport) || !_canScan) return;
+    setState(() { _mutating = true; _report = null; _message = afterImport ? _t('File imported. Indexing library…', 'Fichier importé. Indexation de la bibliothèque…') : null; });
     try {
-      final result = await _request('POST', '$_adminPath/${Uri.encodeComponent(id)}/scan');
+      final language = Uri.encodeQueryComponent(widget.language);
+      final result = await _request('POST', '$_adminPath/${Uri.encodeComponent(id)}/scan?language=$language');
       if (!mounted) return;
       final body = result['body'];
       if (result['status'] == 200 && body is Map) {
         setState(() {
           _report = Map<String, Object?>.from(body);
-          _message = _t('Scan completed.', 'Analyse terminée.');
+          _message = afterImport ? _t('File imported and library indexed.', 'Fichier importé et bibliothèque indexée.') : _t('Scan completed.', 'Analyse terminée.');
         });
       } else {
-        setState(() => _message = _failure(result['status']));
+        setState(() => _message = (afterImport ? _t('File saved, but indexing failed. ', 'Fichier enregistré, mais indexation échouée. ') : '')+_failure(result['status']));
       }
       _catalogGeneration++;
       setState(() { _parents.clear(); _reading = false; });
@@ -441,10 +442,8 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
         ),
       );
       if (!mounted) return;
-      if (completed == true) {
-        setState(() => _message = _t(
-          'File imported. Scan the library to make it visible in the catalogue.',
-          'Fichier importé. Lancez une analyse pour le rendre visible dans le catalogue.'));
+      if (completed == true && _selected?['id'] == id) {
+        await _scan(afterImport: true);
       }
     } finally {
       if (mounted) setState(() => _mutating = false);
@@ -515,7 +514,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                 FilledButton.icon(onPressed: _mutating || !_canScan || !Platform.isMacOS ||
                     selected['paths'] is! List || (selected['paths'] as List).isEmpty ? null : _importMedia,
                   icon: const Icon(Icons.upload_file), label: Text(_t('Import file', 'Importer un fichier'))),
-                OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : _scan,
+                OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : () => _scan(),
                   icon: const Icon(Icons.sync), label: Text(_t('Scan library', 'Analyser la bibliothèque'))),
                 OutlinedButton.icon(
                   onPressed: _mutating || selected['enabled'] == true || selected['is_restricted'] == true ||
