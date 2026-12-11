@@ -19,6 +19,7 @@ import 'download_settings.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
 import 'personalized_home.dart';
+import 'home_preferences.dart';
 import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
@@ -99,6 +100,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool get _hasMovies => _libraryTypes?.contains('movies') == true;
   bool get _hasSeries => _libraryTypes?.contains('series') == true;
   int _universe = 0;
+  HomePreferences _homePreferences = const HomePreferences();
+  bool _homePreferencesBusy = false;
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
   final _globalSearch = TextEditingController();
@@ -131,6 +134,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _loadAppearance();
     _loadOwnProfiles();
     _loadPersonalLanguage();
+    _loadHomePreferences();
     _loadLibraryTypes();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onProfilePointer);
     HardwareKeyboard.instance.addHandler(_onProfileKey);
@@ -201,6 +205,38 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   DateTime _unlockRetryTimestamp() => DateTime.now().subtract(const Duration(minutes: 4, seconds: 30));
+
+  Future<void> _loadHomePreferences() async {
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/home-preferences',
+        session: widget.session, unlock: widget.unlock);
+      final preferences = HomePreferences.parse(result['body']);
+      if (mounted && result['status'] == 200 && preferences != null) {
+        setState(() => _homePreferences = preferences);
+      }
+    } catch (_) {
+      // Defaults remain available for older servers.
+    }
+  }
+
+  Future<void> _customizeHome() async {
+    if (_homePreferencesBusy) return;
+    setState(() => _homePreferencesBusy = true);
+    try {
+      final preferences = await editHomePreferences(context, _homePreferences, _effectiveLanguage);
+      if (!mounted || preferences == null) return;
+      final result = await widget.transport.request('PUT', '/api/v1/profile/home-preferences',
+        session: widget.session, unlock: widget.unlock, body: jsonEncode(preferences.toJson()));
+      if (!mounted) return;
+      if (result['status'] != 204) throw StateError('Not saved');
+      setState(() => _homePreferences = preferences);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _accountLabel('Home preferences could not be saved.', 'Impossible d’enregistrer les préférences d’accueil.'))));
+    } finally {
+      if (mounted) setState(() => _homePreferencesBusy = false);
+    }
+  }
 
   Future<void> _loadPersonalLanguage() async {
     try {
@@ -446,7 +482,8 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     setState(() { _tab = 0; _universe = index; });
   }
 
-  String _universeLabel(int index) => _accountLabel(
+  String _universeLabel(int index) => index == 7 ? _accountLabel('My list', 'Ma liste')
+    : index == 8 ? _accountLabel('Favorites', 'Favoris') : _accountLabel(
     _universes[index].$1,
     const ['Accueil', 'Films', 'Séries', 'Musique', 'Livres',
       'Comics et mangas', 'Livres audio'][index],
@@ -481,7 +518,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         children: [
           if (!sidebar) ...[
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final index in _visibleUniverses)
+              for (final index in [..._visibleUniverses, if (_hasMovies || _hasSeries) ...[7, 8]])
                 ChoiceChip(label: Text(_universeLabel(index)),
                   selected: _universe == index,
                   onSelected: (_) => _selectUniverse(index)),
@@ -504,6 +541,14 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               }
               // Only use the existing movie and series discovery capabilities.
               // Never infer access to other media or private libraries.
+              if (!searching && (_universe == 7 || _universe == 8)) {
+                return PersonalizedHomePanel(
+                  key: ValueKey('personal-$_universe-$language'),
+                  transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                  language: language, onLibraries: () => _openArea(5),
+                  onlySection: _universe == 7 ? 'watchlist' : 'favorites',
+                  motionDuration: _appearance.motionDuration(false));
+              }
               if (searching || _universe == 0) {
                 final mode = searching ? 'search' : 'home';
                 return Column(
@@ -528,8 +573,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       showHero: !searching && _appearance.flag('show_hero', true),
                       afterHero: searching ? null : PersonalizedHomePanel(
                         transport: widget.transport, session: widget.session, unlock: widget.unlock,
-                        language: language, onLibraries: () => _openArea(5)),
+                        language: language, onLibraries: () => _openArea(5),
+                        preferences: _homePreferences, onCustomize: _homePreferencesBusy ? null : _customizeHome,
+                        motionDuration: _appearance.motionDuration(false)),
                       heroHeight: _appearance.string('hero_height', 'medium'),
+                      autoplayHero: _homePreferences.autoplayHero,
+                      motionDuration: _appearance.motionDuration(false),
                       homeShelf: !searching,
                       groupedSearch: searching,
                       sectionTitle: searching
@@ -539,7 +588,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                     ),
                     if (!_hasMovies && !searching) PersonalizedHomePanel(
                       transport: widget.transport, session: widget.session, unlock: widget.unlock,
-                      language: language, onLibraries: () => _openArea(5)),
+                      language: language, onLibraries: () => _openArea(5),
+                        preferences: _homePreferences, onCustomize: _homePreferencesBusy ? null : _customizeHome,
+                        motionDuration: _appearance.motionDuration(false)),
                     if (_hasMovies && _hasSeries) const SizedBox(height: MediaDesign.space6),
                     if (_hasSeries) DiscoveryPanel(
                       key: ValueKey('$mode-series-$language'),
@@ -631,6 +682,10 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         for (final index in _visibleUniverses)
           entry(_universeLabel(index), _universes[index].$2,
             _tab == 0 && _universe == index, () => _selectUniverse(index)),
+        if (_hasMovies || _hasSeries) ...[
+          entry(_universeLabel(7), Icons.bookmark_border, _tab == 0 && _universe == 7, () => _selectUniverse(7)),
+          entry(_universeLabel(8), Icons.favorite_border, _tab == 0 && _universe == 8, () => _selectUniverse(8)),
+        ],
         entry(_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined,
           _tab == 5, () => _openArea(5)),
       ])),
@@ -1189,9 +1244,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           )),
         if (_personalLanguageMessage != null) Text(_personalLanguageMessage!),
         unavailable(_accountLabel('Personal appearance', 'Apparence personnelle'), pending, Icons.palette_outlined),
-        unavailable(_accountLabel('Home sections', 'Sections de l’accueil'), pending, Icons.dashboard_outlined),
-        unavailable(_accountLabel('Watchlist', 'Liste à regarder'), pending, Icons.bookmark_border),
-        unavailable(_accountLabel('Favorites', 'Favoris'), pending, Icons.favorite_border),
+        ListTile(leading: const Icon(Icons.dashboard_outlined),
+          title: Text(_accountLabel('Home sections', 'Sections de l’accueil')),
+          onTap: _homePreferencesBusy ? null : _customizeHome),
+        ListTile(leading: const Icon(Icons.bookmark_border),
+          title: Text(_accountLabel('Watchlist', 'Liste à regarder')), onTap: () => _selectUniverse(7)),
+        ListTile(leading: const Icon(Icons.favorite_border),
+          title: Text(_accountLabel('Favorites', 'Favoris')), onTap: () => _selectUniverse(8)),
       ]),
       4 => Column(children: [
         unavailable(_accountLabel('Audio language', 'Langue audio'), pending, Icons.audiotrack),
