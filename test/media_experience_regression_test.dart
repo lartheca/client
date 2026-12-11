@@ -8,10 +8,9 @@ import 'package:lartheca/core/design/media_design.dart';
 import 'package:lartheca/features/home/native_home_screen.dart';
 
 class _TestTransport extends NativeTransport {
-  _TestTransport({this.admin = false, this.showHero = false});
+  _TestTransport({this.admin = false});
 
   final bool admin;
-  final bool showHero;
   final List<Uri> discoveryRequests = [];
   int? managedAge;
   static const managedAccount = '11111111-1111-4111-8111-111111111111';
@@ -42,7 +41,7 @@ class _TestTransport extends NativeTransport {
           'revision': 1,
           'name': 'Lartheca',
           'default_language': 'fr',
-          'show_hero': showHero,
+          'show_hero': false,
           'theme_mode': 'light',
           'primary': '#2468AC',
           'visual_style': 'minimal',
