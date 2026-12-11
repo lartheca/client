@@ -20,6 +20,7 @@ import 'discovery_panel.dart';
 import 'libraries_panel.dart';
 import 'personalized_home.dart';
 import 'home_preferences.dart';
+import 'private_access_panel.dart';
 import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
@@ -100,6 +101,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool get _hasMovies => _libraryTypes?.contains('movies') == true;
   bool get _hasSeries => _libraryTypes?.contains('series') == true;
   int _universe = 0;
+  Map<String, Object?>? _privateAccess;
+  bool _privateBusy = false;
+  int _privateGeneration = 0;
+  String? _privateError;
+  bool get _hasPrivate => _privateAccess?['profile_allowed'] == true;
+  bool get _canManagePrivate => _privateAccess?['can_manage'] == true;
   HomePreferences _homePreferences = const HomePreferences();
   bool _homePreferencesBusy = false;
   bool _compactSidebar = false;
@@ -135,6 +142,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _loadOwnProfiles();
     _loadPersonalLanguage();
     _loadHomePreferences();
+    _loadPrivateAccess();
     _loadLibraryTypes();
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onProfilePointer);
     HardwareKeyboard.instance.addHandler(_onProfileKey);
@@ -142,6 +150,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       _loadAppearance();
       _loadLibraryTypes();
+      _loadPrivateAccess();
       unawaited(_checkProfileUnlock());
     });
   }
@@ -273,6 +282,75 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     } finally {
       if (mounted) setState(() => _savingPersonalLanguage = false);
     }
+  }
+
+  Future<void> _loadPrivateAccess() async {
+    if (_privateBusy) return;
+    final generation = ++_privateGeneration;
+    Map<String, Object?>? access;
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/private-access',
+        session: widget.session, unlock: widget.unlock);
+      final data = result['body'];
+      if (result['status'] == 200 && data is Map &&
+          data['profile_allowed'] is bool && data['can_manage'] is bool) {
+        access = Map<String, Object?>.from(data);
+      }
+    } catch (_) {
+      // Fail closed on missing authorization or connection.
+    }
+    if (!mounted || generation != _privateGeneration) return;
+    setState(() {
+      _privateAccess = access;
+      if (!_hasPrivate && _universe == 9) _universe = 0;
+    });
+  }
+
+  Future<void> _setPrivateProfile(String id, bool allowed) async {
+    if (_privateBusy || !_canManagePrivate) return;
+    ++_privateGeneration;
+    setState(() { _privateBusy = true; _privateError = null; });
+    try {
+      final result = await widget.transport.request('PUT',
+        '/api/v1/profiles/${Uri.encodeComponent(id)}/private-access',
+        session: widget.session, unlock: widget.unlock, body: jsonEncode({'allowed': allowed}));
+      if (!mounted) return;
+      if (result['status'] != 204) throw StateError('Grant not confirmed');
+    } catch (_) {
+      if (mounted) setState(() => _privateError = _accountLabel(
+        'Private permission could not be saved.', 'Impossible d’enregistrer cette autorisation privée.'));
+    } finally {
+      if (mounted) {
+        setState(() => _privateBusy = false);
+        await _loadPrivateAccess();
+      }
+    }
+  }
+
+  Widget _privateProfileSettings(ThemeData theme) {
+    final raw = _privateAccess?['profiles'];
+    final granted = raw is List ? raw.whereType<String>().toSet() : <String>{};
+    return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ListTile(leading: const Icon(Icons.lock_outline),
+        title: Text(_accountLabel('Private space permissions', 'Autorisations de l’espace privé')),
+        subtitle: Text(_accountLabel('Only adult profiles with a PIN and without an age restriction can be authorized.',
+          'Seuls les profils adultes protégés par un PIN et sans restriction d’âge peuvent être autorisés.')),
+        trailing: IconButton(onPressed: _privateBusy ? null : _loadPrivateAccess, icon: const Icon(Icons.refresh))),
+      if (_privateBusy) const LinearProgressIndicator(),
+      for (final p in _ownProfiles)
+        if (p['id'] is String)
+          SwitchListTile(
+            title: Text(p['name']?.toString() ?? ''),
+            subtitle: p['pin_required'] != true || p['max_age'] != null
+              ? Text(_accountLabel('Not eligible: PIN and unrestricted age rating required.', 'Non éligible : PIN et absence de restriction d’âge requis.'))
+              : null,
+            value: granted.contains(p['id']),
+            onChanged: _privateBusy || !_canManagePrivate ||
+              p['pin_required'] != true || p['max_age'] != null ? null :
+                (value) => _setPrivateProfile(p['id'] as String, value),
+          ),
+      if (_privateError != null) Padding(padding: const EdgeInsets.all(12), child: Text(_privateError!)),
+    ]));
   }
 
   Future<void> _loadLibraryTypes() async {
@@ -477,13 +555,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   void _selectUniverse(int index) {
+    if (index == 9 && !_hasPrivate) return;
     if (_globalSearch.text.isNotEmpty) _globalSearch.clear();
     if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
     setState(() { _tab = 0; _universe = index; });
   }
 
   String _universeLabel(int index) => index == 7 ? _accountLabel('My list', 'Ma liste')
-    : index == 8 ? _accountLabel('Favorites', 'Favoris') : _accountLabel(
+    : index == 8 ? _accountLabel('Favorites', 'Favoris')
+    : index == 9 ? _accountLabel('Private', 'Privé') : _accountLabel(
     _universes[index].$1,
     const ['Accueil', 'Films', 'Séries', 'Musique', 'Livres',
       'Comics et mangas', 'Livres audio'][index],
@@ -498,6 +578,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     setState(() => _tab = value);
     if (value == 0) _loadLibraryTypes();
     if (value == 1) {
+      _loadPrivateAccess();
       _loadOwnProfiles();
       if (_accountSection == 5) _loadOwnSessions();
     }
@@ -518,7 +599,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         children: [
           if (!sidebar) ...[
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final index in [..._visibleUniverses, if (_hasMovies || _hasSeries) ...[7, 8]])
+              for (final index in [..._visibleUniverses, if (_hasMovies || _hasSeries) ...[7, 8], if (_hasPrivate) 9])
                 ChoiceChip(label: Text(_universeLabel(index)),
                   selected: _universe == index,
                   onSelected: (_) => _selectUniverse(index)),
@@ -531,6 +612,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
               final query = value.text.trim();
               final searching = query.isNotEmpty;
               final language = _effectiveLanguage;
+              if (_universe == 9 && _hasPrivate) {
+                return Card(child: ListTile(
+                  leading: const Icon(Icons.lock_outline),
+                  title: Text(_accountLabel('Private space', 'Espace privé')),
+                  subtitle: Text(_accountLabel('Profile access is authorized. The private catalogue and requests are not enabled yet.',
+                    'Ce profil est autorisé. Le catalogue et les demandes privés ne sont pas encore activés.')),
+                  trailing: IconButton(onPressed: _loadPrivateAccess, icon: const Icon(Icons.refresh)),
+                ));
+              }
               if (!_hasMovies && !_hasSeries) {
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (_loadingLibraryTypes) const LinearProgressIndicator(),
@@ -686,6 +776,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           entry(_universeLabel(7), Icons.bookmark_border, _tab == 0 && _universe == 7, () => _selectUniverse(7)),
           entry(_universeLabel(8), Icons.favorite_border, _tab == 0 && _universe == 8, () => _selectUniverse(8)),
         ],
+        if (_hasPrivate) entry(_universeLabel(9), Icons.lock_outline, _tab == 0 && _universe == 9, () => _selectUniverse(9)),
         entry(_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined,
           _tab == 5, () => _openArea(5)),
       ])),
@@ -1183,6 +1274,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         icon: const Icon(Icons.person_add_outlined), label: Text(_accountLabel('Add profile', 'Ajouter un profil')),
       )),
       if (_profilesError != null) Text(_profilesError!),
+      if (_canManagePrivate) _privateProfileSettings(theme),
       for (final profile in _ownProfiles)
         Card(child: ListTile(
           leading: CircleAvatar(
@@ -1526,6 +1618,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       Card(child: ListTile(leading: const Icon(Icons.lock_outline),
         title: Text(_accountLabel('Library permissions', 'Autorisations des bibliothèques')),
         subtitle: Text(pending), enabled: false)),
+      if (id is String) Card(child: PrivateAccountGrant(key: ValueKey(id),
+        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+        accountId: id, language: _effectiveLanguage, onChanged: _loadPrivateAccess)),
       const SizedBox(height: MediaDesign.space6),
       Row(children: [
         Expanded(child: Text(_accountLabel('Devices linked to this account', 'Appareils liés à ce compte'),
@@ -1876,7 +1971,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                   padding: const EdgeInsets.only(right: MediaDesign.space5),
                   child: Text(_appearance.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)))),
-              if (_tab == 0) ...[
+              if (_tab == 0 && _universe != 9) ...[
                 if (!narrow) const SizedBox(width: MediaDesign.space5),
                 Expanded(flex: 4, child: Align(alignment: Alignment.centerRight,
                   child: ConstrainedBox(
