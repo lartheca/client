@@ -752,7 +752,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (local != null) OutlinedButton.icon(
             onPressed: canPlay ? () => _cinemaSettings(local) : null,
             icon: const Icon(Icons.tune), label: Text(_label('Playback settings', 'Réglages de lecture'))),
-          MediaAction(label: _label('Trailer', 'Bande-annonce'), icon: Icons.movie_outlined,
+          MediaAction(label: details['trailer_language'] is String &&
+              (details['trailer_language'] as String).isNotEmpty &&
+              details['trailer_language'] != widget.language
+                ? "${_label('Trailer', 'Bande-annonce')} (${(details['trailer_language'] as String).toUpperCase()})"
+                : _label('Trailer', 'Bande-annonce'), icon: Icons.movie_outlined,
             state: Platform.isMacOS && details['trailer_key'] is String &&
               RegExp(r'^[A-Za-z0-9_-]{11}$').hasMatch(details['trailer_key'] as String)
               ? MediaActionState.available : MediaActionState.notImplemented,
