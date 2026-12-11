@@ -277,6 +277,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                   unlock: widget.unlock, itemId: item['id'] as String,
                   title: item['title']?.toString() ?? '', language: widget.language,
                   allowed: item['available'] == true && item['can_play'] == true,
+                  // Profile catalogue excludes adult and restricted libraries on the server.
+                  discordAllowed: !widget.admin && _selected?['id'] != null &&
+                    item['library_id'] == _selected?['id'] && item['can_play'] == true,
                   onBusyChanged: (value) => update(() => playing = value)),
               if (const ['movie', 'episode'].contains(item['kind']) &&
                   item['available'] == true && item['can_play'] == true)
