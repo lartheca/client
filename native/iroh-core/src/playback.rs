@@ -83,8 +83,9 @@ impl Drop for Playback {
     fn drop(&mut self) { self.task.abort(); }
 }
 impl Playback {
-    pub async fn stop(self, client: &Client) {
+    pub async fn stop(mut self, client: &Client) {
         self.task.abort();
+        let _ = (&mut self.task).await;
         let _ = tokio::time::timeout(Duration::from_secs(8),
             client.request("DELETE", &format!("/api/v1/playback/{}", self.id), "", &self.session, "")).await;
     }
