@@ -53,7 +53,8 @@ void main() {
   testWidgets('denied media has disabled watch action and no native call', (tester) async {
     final transport = _PlayerTransport();
     await tester.pumpWidget(_app(transport, allowed: false));
-    final button = tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Regarder'));
+    final button = tester.widget<FilledButton>(find.ancestor(of: find.text('Regarder'),
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton)));
     expect(button.onPressed, isNull);
     expect(transport.calls, 0);
   });
