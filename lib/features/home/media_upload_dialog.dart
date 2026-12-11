@@ -300,7 +300,8 @@ class _MediaUploadDialogState extends State<MediaUploadDialog> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_busy && (_completed || (_id == null && !_initializationUncertain)),
+    // Closing a completed import must return true to the library so it indexes.
+    canPop: !_busy && !_completed && _id == null && !_initializationUncertain,
     child: AlertDialog(
       title: Text(_t('Import media file', 'Importer un fichier multimédia')),
       content: SizedBox(width: 520, child: SingleChildScrollView(child: Column(
@@ -348,14 +349,14 @@ class _MediaUploadDialogState extends State<MediaUploadDialog> {
             'En pause. La reprise vérifie la progression enregistrée par le serveur.')),
           if (_message != null) Padding(padding: const EdgeInsets.only(top: MediaDesign.space3),
             child: Semantics(liveRegion: true, child: Text(_message!))),
-          if (_completed) Text(_t('File verified and saved on server. Scan the library to index it.',
-            'Fichier vérifié et enregistré sur le serveur. Analysez la bibliothèque pour l’indexer.')),
+          if (_completed) Text(_t('File verified and saved on server. Close to index the library automatically.',
+            'Fichier vérifié et enregistré sur le serveur. Fermez pour indexer automatiquement la bibliothèque.')),
         ],
       ))),
       actions: [
         if (!_busy && !_completed && _id != null)
           TextButton(onPressed: _cancel, child: Text(_t('Cancel upload', 'Annuler le transfert'))),
-        TextButton(onPressed: _busy ? null : _close, child: Text(_t('Close', 'Fermer'))),
+        TextButton(onPressed: _busy ? null : _close, child: Text(_completed ? _t('Finish and index', 'Terminer et indexer') : _t('Close', 'Fermer'))),
         if (_busy && _id != null && _offset < _size)
           OutlinedButton(onPressed: _pauseRequested ? null : () => setState(() => _pauseRequested = true),
             child: Text(_t('Pause', 'Pause'))),
