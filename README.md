@@ -40,41 +40,45 @@ To test the native macOS app, run the matching server development branch and ent
 ## Native video playback (development)
 
 On macOS, open an available film or episode from Libraries and choose Watch.
-Automatic mode advertises conservative SDR H.264/AAC capabilities; the matching
-server chooses direct play, direct stream, or HLS. Manual H.264 and HEVC HLS
-quality is available from 360p to 1080p, with an optional bitrate limit.
-Adaptive H.264 HLS uses the server's aligned 360p and higher-resolution variants
-(480p, 720p or 1080p). The source must be at least 480p.
+The embedded Flutter player uses media_kit and bundled libmpv, rather than
+AVPlayer. Automatic mode prefers the original video (including Matroska/MKV)
+and advertises common software-decodable codecs, up to 2160p/4320-line input
+as allowed by the server policy. HDR capability is not advertised automatically
+until display and rendering behavior are verified. Explicit Direct Play
+remains available. Hardware decoding is requested with auto-safe.
 
-The probe endpoint supplies absolute stream indices for selecting audio and
-supported text subtitles before playback. The bridge accepts only the granted
-WebVTT resource and generated video assets. Extracted WebVTT is displayed as
-plain text and uses the server-rebased timeline when resuming. Image subtitles,
-original ASS/SSA styling, Dolby Vision and HDR10+ are not advertised.
+For automatic playback, the server selects Direct Play, Direct Stream, or HLS.
+Startup incompatibility can retry a permitted conversion mode; authentication
+failures and mid-play interruptions are not bypassed. A saved position first
+attempts a local seek in the original file, with a server start offset used for
+transcoding when needed. Manual H.264 and HEVC HLS quality is available from
+360p to 1080p, with an optional bitrate limit. Adaptive H.264 HLS uses aligned
+360p and higher-resolution variants.
 
-Saved progress is read with the current profile unlock. Direct Play seeks in
-AVPlayer; automatic and HLS modes can start encoding from the requested source
-offset. Direct Stream does not accept a nonzero server offset. The player
-periodically sends absolute source position (every 20 seconds when changed)
-and saves on close or natural completion. The server still requires a valid
-profile unlock for progress writes; expired or denied unlocks cause a visible
-save error, not a local success claim.
+Embedded audio and subtitle tracks can be selected in the player without
+server conversion. Server-side track selection remains available before
+playback and can trigger conversion; extracted WebVTT is delivered through
+the same grant and follows the server-rebased timeline. The player records
+absolute source progress per unlocked profile every 20 seconds when changed,
+and on close or natural completion, only after playback has actually advanced.
+The server must still accept the current profile unlock.
 
 The native core binds a short-lived HTTP bridge to 127.0.0.1 only, on an
 ephemeral port with a random per-playback path. It forwards only the selected
 session's video ranges or HLS assets over the existing authenticated iroh
 endpoint. Streaming credentials stay native and are removed from playlists.
-Closing the player aborts the listener and attempts to stop the server session.
+The player closes the bridge and attempts to revoke the grant on exit.
 No public HTTP endpoint, full-file download, or external player is used.
+The macOS sandbox remains enabled.
 
-Validation before release: test direct play on compatible MP4, direct stream on
-H.264 MKV, H.264 and HEVC HLS, adaptive switching, selected audio, plain text
-subtitles including nonzero HLS starts, absolute profile progress, profile
-denial, session closure, pause/seek/volume/fullscreen, and network interruption.
-Requires the server contract including progress, adaptive HLS and rebased
-WebVTT (server commit 7015110 or later), a configured engine, and FFmpeg for
-remux/transcode. Native macOS playback and the above paths still need end-to-end
-validation; implementation is not a release readiness claim.
+After changing dependencies, run flutter pub get and rebuild the macOS app.
+Validate dependency resolution and native library signing, original MKV
+(H.264/HEVC), audio and subtitle selection, Direct Play without FFmpeg,
+automatic fallback, HLS and fMP4, adaptive switching, seeking, fullscreen,
+profile progress and denial, and closing/reopening playback. Native playback
+and packaging still require end-to-end testing on macOS; integration is not a
+release-readiness claim. Review the licenses of the bundled libmpv and FFmpeg
+dependencies before distributing builds.
 
 ## API client
 
