@@ -114,19 +114,19 @@ void main() {
     expect(transport.calls, 0);
   });
 
-  testWidgets('watch uses authorized native automatic playback and handles denial', (tester) async {
+  testWidgets('watch uses authorized native original playback by default and handles denial', (tester) async {
     final transport = _PlayerTransport()..status = 403;
     await tester.pumpWidget(_app(transport));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Regarder'));
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
-    expect(transport.options, playbackOptions('auto'));
+    expect(transport.options, playbackOptions('direct_play'));
     expect(find.textContaining('Autorisation de lecture requise'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('automatic resume first attempts original stream without server offset', (tester) async {
+  testWidgets('default resume attempts original stream without server offset', (tester) async {
     final transport = _PlayerTransport();
     await tester.pumpWidget(_app(transport));
     await tester.pumpAndSettle();
