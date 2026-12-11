@@ -65,6 +65,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       : [];
 
   String _type(Object? type) => switch (type) {
+    'private' => _t('Private', 'Privée'),
     'movies' || 'movie' => _t('Movies', 'Films'),
     'series' => _t('Series', 'Séries'),
     'season' => _t('Season', 'Saison'),
@@ -78,6 +79,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
   };
 
   IconData _icon(Object? type) => switch (type) {
+    'private' => Icons.lock_outline,
     'movies' || 'movie' => Icons.movie_outlined,
     'series' || 'season' || 'episode' => Icons.tv,
     'music' || 'artist' || 'album' || 'track' => Icons.music_note,
@@ -666,14 +668,23 @@ class _LibraryEditorState extends State<_LibraryEditor> {
                 ('music', _t('Music', 'Musique')), ('books', _t('Books', 'Livres')),
                 ('comics', _t('Comics', 'BD et comics')), ('manga', 'Mangas'),
                 ('audiobooks', _t('Audiobooks', 'Livres audio')),
+                ('private', _t('Private', 'Privée')),
               ]) DropdownMenuItem(value: entry.$1, child: Text(entry.$2)),
             ],
-            onChanged: edit ? null : (value) { if (value != null) setState(() => _kind = value); },
+            onChanged: edit ? null : (value) {
+              if (value != null) setState(() {
+                _kind = value;
+                if (value == 'private') {
+                  _restricted = true;
+                  _enabled = false;
+                }
+              });
+            },
           ),
           const SizedBox(height: MediaDesign.space4),
           TextFormField(controller: _paths, minLines: 3, maxLines: 6,
             decoration: InputDecoration(labelText: _t('Server folders', 'Dossiers du serveur'),
-              hintText: 'movies',
+              hintText: _kind == 'private' ? 'private' : 'movies',
               helperText: _t('One folder per line, relative to the media root or an absolute server path.', 'Un dossier par ligne, relatif à la racine média ou chemin absolu du serveur.'),
               helperMaxLines: 2),
             validator: (_) {
@@ -693,7 +704,7 @@ class _LibraryEditorState extends State<_LibraryEditor> {
               title: Text(_t('Reserve a private library', 'Réserver une bibliothèque privée')),
               subtitle: Text(_t('Kept disabled and hidden from all profiles until dedicated authorization is available.',
                 'Reste désactivée et masquée pour tous les profils tant que l’accès privé dédié n’est pas disponible.')),
-              value: _restricted, onChanged: (value) => setState(() {
+              value: _restricted, onChanged: _kind == 'private' ? null : (value) => setState(() {
                 _restricted = value;
                 if (value) _enabled = false;
               })),
@@ -712,7 +723,8 @@ class _LibraryEditorState extends State<_LibraryEditor> {
           if (!_form.currentState!.validate()) return;
           Navigator.pop(context, <String, Object?>{
             'name': _name.text.trim(), 'paths': _roots,
-            if (!edit) ...{'media_type': _kind, 'enabled': _enabled, if (_restricted) 'is_restricted': true},
+            if (!edit) ...{'media_type': _kind, 'enabled': _kind == 'private' ? false : _enabled,
+              if (_restricted || _kind == 'private') 'is_restricted': true},
           });
         }, child: Text(_t('Save', 'Enregistrer'))),
       ],
