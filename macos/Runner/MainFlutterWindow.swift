@@ -695,7 +695,7 @@ final class TrailerSheetController: NSViewController, WKNavigationDelegate, WKUI
     super.init(nibName: nil, bundle: nil)
   }
 
-  required init?(coder: NSCoder) { nil }
+  required init?(coder: NSCoder) { return nil }
 
   private func text(_ en: String, _ fr: String) -> String { french ? fr : en }
 
@@ -761,8 +761,8 @@ final class TrailerSheetController: NSViewController, WKNavigationDelegate, WKUI
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <style>html,body{margin:0;width:100%;height:100%;background:#000}iframe{display:block;width:100%;height:100%;border:0}</style>
     </head><body><iframe title="YouTube trailer"
-    src="https://www.youtube-nocookie.com/embed/\(key)?rel=0&amp;playsinline=1"
-    allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
+    src="https://www.youtube-nocookie.com/embed/\(key)?rel=0&amp;playsinline=1&amp;autoplay=1"
+    allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
     """
     web.loadHTMLString(html, baseURL: origin)
   }
@@ -810,11 +810,11 @@ final class TrailerSheetController: NSViewController, WKNavigationDelegate, WKUI
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    showFailure()
+    if (error as NSError).code != NSURLErrorCancelled { showFailure() }
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    showFailure()
+    if (error as NSError).code != NSURLErrorCancelled { showFailure() }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
