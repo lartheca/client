@@ -254,9 +254,12 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       setState(() { _parents.add(item); _reading = false; });
       _read();
     } else {
+      var playing = false;
       showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
+        context: context, barrierDismissible: false,
+        builder: (context) => StatefulBuilder(builder: (context, update) => PopScope(
+          canPop: !playing,
+          child: AlertDialog(
           title: Text(item['title']?.toString() ?? ''),
           content: SizedBox(width: 440, child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
@@ -273,7 +276,8 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                 MediaPlayback(transport: widget.transport, session: widget.session,
                   unlock: widget.unlock, itemId: item['id'] as String,
                   title: item['title']?.toString() ?? '', language: widget.language,
-                  allowed: item['available'] == true && item['can_play'] == true),
+                  allowed: item['available'] == true && item['can_play'] == true,
+                  onBusyChanged: (value) => update(() => playing = value)),
               if (const ['movie', 'episode'].contains(item['kind']) &&
                   item['available'] == true && item['can_play'] == true)
                 MediaProbe(transport: widget.transport, session: widget.session,
@@ -282,10 +286,10 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
             ],
           ))),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context),
+            TextButton(onPressed: playing ? null : () => Navigator.pop(context),
               child: Text(_t('Close', 'Fermer'))),
           ],
-        ),
+        ))),
       );
     }
   }
