@@ -685,9 +685,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (data['status'] == 'already_available') _cinemaLocal = _resolveLocalMovie(item);
         });
       } else {
-        setState(() => _cinemaError = _label(
-          'Request not confirmed. Check the service and its existing titles before retrying.',
-          'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
+        setState(() => _cinemaError = status == 409
+          ? _label('No unambiguous root folder or compatible quality profile. Check the service and Downloads settings.',
+            'Aucun dossier racine non ambigu ou profil qualité compatible. Vérifiez le service et les réglages Téléchargements.')
+          : _label('Request not confirmed. Check the service and its existing titles before retrying.',
+            'Demande non confirmée. Vérifiez le service et ses titres existants avant de réessayer.'));
       }
     } catch (_) {
       if (mounted) setState(() => _cinemaError = _label('Request outcome unknown.', 'Résultat de la demande inconnu.'));
