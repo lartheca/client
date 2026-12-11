@@ -520,6 +520,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     if (_failed || _closing) return;
     _failed = true;
     _diagnostic = diagnostic;
+    unawaited(_stopDiscord());
     _startupErrorTimer?.cancel();
     debugPrint('Lartheca playback: '+widget.mode+': '+diagnostic);
     _startupTimer?.cancel();
@@ -570,8 +571,13 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Future<void> _discordSettings(Player player) async {
     if (!widget.discordAllowed || _closing || _discordBusy) return;
     if (_discord != null) {
-      await _stopDiscord();
-      if (mounted && !_closing) setState(() {});
+      setState(() => _discordBusy = true);
+      try { await _stopDiscord(); }
+      finally {
+        _discordBusy = false;
+        if (mounted && !_closing) setState(() => _notice =
+          _t('Discord activity disabled.', 'Activité Discord désactivée.'));
+      }
       return;
     }
     bool title = false;
