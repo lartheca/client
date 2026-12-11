@@ -341,7 +341,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
 
   Future<void> _setEnabled(bool enabled) async {
     final id = _selected?['id'];
-    if (!widget.admin || id is! String || _mutating) return;
+    if (!widget.admin || id is! String || _mutating || _selected?['is_restricted'] == true) return;
     if (!enabled) {
       final confirmed = await _confirm(
         _t('Disable library?', 'Désactiver la bibliothèque ?'),
@@ -632,6 +632,7 @@ class _LibraryEditorState extends State<_LibraryEditor> {
     ? widget.library!['paths'] as List : []).join('\n'));
   late String _kind = widget.library?['media_type']?.toString() ?? 'movies';
   bool _enabled = true;
+  bool _restricted = false;
 
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
   List<String> get _roots => _paths.text.split('\n').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
@@ -687,9 +688,19 @@ class _LibraryEditorState extends State<_LibraryEditor> {
               }
               return null;
             }),
-          if (!edit) SwitchListTile(contentPadding: EdgeInsets.zero,
-            title: Text(_t('Enable library', 'Activer la bibliothèque')),
-            value: _enabled, onChanged: (value) => setState(() => _enabled = value)),
+          if (!edit) ...[
+            SwitchListTile(contentPadding: EdgeInsets.zero,
+              title: Text(_t('Reserve a private library', 'Réserver une bibliothèque privée')),
+              subtitle: Text(_t('Kept disabled and hidden from all profiles until dedicated authorization is available.',
+                'Reste désactivée et masquée pour tous les profils tant que l’accès privé dédié n’est pas disponible.')),
+              value: _restricted, onChanged: (value) => setState(() {
+                _restricted = value;
+                if (value) _enabled = false;
+              })),
+            SwitchListTile(contentPadding: EdgeInsets.zero,
+              title: Text(_t('Enable library', 'Activer la bibliothèque')),
+              value: _enabled, onChanged: _restricted ? null : (value) => setState(() => _enabled = value)),
+          ],
           if (edit) Padding(padding: const EdgeInsets.only(top: MediaDesign.space3),
             child: Text(_t('You can rename the library and add folders. Existing folders and media type are preserved.',
               'Vous pouvez renommer la bibliothèque et ajouter des dossiers. Les dossiers existants et le type de média sont conservés.'))),
@@ -701,7 +712,7 @@ class _LibraryEditorState extends State<_LibraryEditor> {
           if (!_form.currentState!.validate()) return;
           Navigator.pop(context, <String, Object?>{
             'name': _name.text.trim(), 'paths': _roots,
-            if (!edit) ...{'media_type': _kind, 'enabled': _enabled},
+            if (!edit) ...{'media_type': _kind, 'enabled': _enabled, if (_restricted) 'is_restricted': true},
           });
         }, child: Text(_t('Save', 'Enregistrer'))),
       ],
