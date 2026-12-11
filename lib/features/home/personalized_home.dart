@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'home_preferences.dart';
 
 import '../../core/api/native_transport.dart';
 import 'media_playback.dart';
+import 'playback_screen.dart';
 import 'discovery_panel.dart';
 import '../../core/design/media_design.dart';
 import 'tmdb_metadata.dart';
@@ -202,8 +204,51 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
     }
   }
 
+  Future<void> _resumeNow(Map<String, Object?> item) async {
+    if (!Platform.isMacOS || _opening || _loading) return;
+    setState(() { _opening = true; _error = null; });
+    final generation = _generation;
+    final id = item['id'] as String;
+    final transport = widget.transport;
+    final session = widget.session;
+    final unlock = widget.unlock;
+    try {
+      final current = await transport.request('GET', '/api/v1/media/${Uri.encodeComponent(id)}/progress',
+        session: session, unlock: unlock);
+      if (!mounted || generation != _generation) return;
+      final data = current['body'];
+      if (current['status'] != 200 || data is! Map ||
+          data['position'] is! int || (data['position'] as int) <= 0 ||
+          data['completed'] != false) {
+        await _load();
+        return;
+      }
+      final result = await presentMediaPlayback(context: context, transport: transport,
+        itemId: id, options: playbackOptions('direct_play'), session: session,
+        unlock: unlock, title: homeVideoTitle(item), language: widget.language,
+        startMs: data['position'] as int);
+      if (!mounted || generation != _generation) return;
+      if (result['status'] == 200) {
+        await _load();
+      } else {
+        setState(() => _error = _t('Original playback unavailable. Open the title for playback settings.',
+          'Lecture originale indisponible. Ouvrez la fiche pour régler la lecture.'));
+      }
+    } catch (_) {
+      if (mounted && generation == _generation) {
+        setState(() => _error = _t('Unable to resume playback.', 'Impossible de reprendre la lecture.'));
+      }
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
   Future<void> _quickAction(Map<String, Object?> item, String action) async {
     if (_opening || _loading) return;
+    if (action == 'resume') {
+      await _resumeNow(item);
+      return;
+    }
     if (action == 'clear_resume') {
       await _removeResume(item);
       return;
@@ -265,6 +310,8 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
               icon: const Icon(Icons.more_vert, color: Colors.white, shadows: [Shadow(blurRadius: 6, color: Colors.black)]),
               onSelected: (action) => _quickAction(item, action),
               itemBuilder: (_) => [
+                if (Platform.isMacOS && item['completed'] == false && (item['position'] as int) > 0)
+                  PopupMenuItem(value: 'resume', child: Text(_t('Resume playback', 'Reprendre la lecture'))),
                 PopupMenuItem(value: 'watchlist', child: Text(listed
                   ? _t('Remove from my list', 'Retirer de Ma liste') : _t('Toggle my list', 'Ajouter / retirer de Ma liste'))),
                 PopupMenuItem(value: 'favorite', child: Text(favorite
@@ -306,7 +353,7 @@ class _PersonalizedHomePanelState extends State<PersonalizedHomePanel> {
         else
           SizedBox(height: height, child: ListView.separated(
             scrollDirection: Axis.horizontal, itemCount: rows.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
             itemBuilder: (_, index) => SizedBox(width: width,
               child: _tile(rows[index], width, resume: resume)),
           )),
