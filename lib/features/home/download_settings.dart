@@ -197,8 +197,11 @@ class _DownloadServiceState extends State<_DownloadService> {
         SwitchListTile(contentPadding: EdgeInsets.zero, value: _languageRequired,
           onChanged: _busy ? null : (value) => setState(() => _languageRequired = value),
           title: Text(_t('Preferred language is required', 'Langue préférée obligatoire')),
-          subtitle: Text(_t('Reject new requests if no existing provider profile enforces this language.',
-            'Refuse les nouvelles demandes si aucun profil du service n’impose cette langue.'))),
+          subtitle: Text(widget.service == 'radarr'
+            ? _t('If needed, an authorized new request creates a separate language profile without changing existing profiles.',
+              'Si nécessaire, une nouvelle demande autorisée crée un profil de langue dédié, sans modifier les profils existants.')
+            : _t('Reject new requests if no existing provider profile enforces this language.',
+              'Refuse les nouvelles demandes si aucun profil du service n’impose cette langue.'))),
         Text(_t('Selection priority', 'Priorité de sélection')),
         DropdownButton<String>(isExpanded: true, value: _priority,
           items: [
