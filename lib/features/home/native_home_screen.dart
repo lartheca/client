@@ -1622,6 +1622,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           for (final provider in const [
             ('tmdb', 'TMDB', 'Movies and TV shows'),
             ('fanart', 'Fanart.tv', 'Artwork and logos'),
+            ('stashdb', 'StashDB', 'Private metadata · connection test only'),
           ])
             ProviderCredentialCard(
               key: ValueKey(provider.$1),
