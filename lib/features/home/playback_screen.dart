@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
@@ -23,13 +24,87 @@ Uri? playbackLoopbackUri(Object? raw, {bool subtitle = false}) {
   return uri;
 }
 
+/// Keep native textures alive until the route (including its exit animation)
+/// has actually been removed. The route owner is the only disposer of Player.
+class PlaybackResources {
+  Player? player;
+  Future<void>? _release;
+
+  Future<void> dispose() => _release ??= _disposeOnce();
+
+  Future<void> _disposeOnce() async {
+    final active = player;
+    player = null;
+    if (active != null) {
+      try { await active.dispose().timeout(const Duration(seconds: 10)); }
+      catch (_) { debugPrint('Lartheca playback: native disposal did not complete'); }
+    }
+  }
+}
+
+/// Test the actual private HTTP stream before allocating a video texture.
+/// Read only a small range (or a bounded playlist), never the complete movie.
+Future<String?> checkPlaybackStream(Uri url, {required bool direct}) async {
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 10)
+    ..autoUncompress = false
+    ..findProxy = (_) => 'DIRECT';
+  const timeout = Duration(seconds: 20);
+  try {
+    final request = await client.getUrl(url).timeout(timeout);
+    request.followRedirects = false;
+    if (direct) request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-4095');
+    final response = await request.close().timeout(timeout);
+    if (response.statusCode != (direct ? 206 : 200)) {
+      return 'HTTP '+response.statusCode.toString();
+    }
+    final maxBytes = direct ? 4096 : 1024 * 1024;
+    if (response.contentLength > maxBytes) return 'response exceeds limit';
+    if (direct && !(response.headers.value(HttpHeaders.contentRangeHeader)
+        ?.startsWith('bytes 0-') ?? false)) return 'invalid byte range';
+    final data = <int>[];
+    await for (final chunk in response.timeout(timeout)) {
+      if (data.length + chunk.length > maxBytes) return 'response exceeds limit';
+      data.addAll(chunk);
+    }
+    if (data.isEmpty || (response.contentLength >= 0 &&
+        data.length != response.contentLength)) return 'incomplete response';
+    if (!direct && !utf8.decode(data, allowMalformed: true).startsWith('#EXTM3U')) {
+      return 'invalid HLS playlist';
+    }
+    return null;
+  } on TimeoutException {
+    return 'timeout';
+  } catch (_) {
+    return 'connection or response error';
+  } finally {
+    client.close(force: true);
+  }
+}
+
+// Never print native error text verbatim: it can contain the private URL.
+String playbackErrorCategory(String message) {
+  final lower = message.toLowerCase();
+  final status = RegExp(r'\b(?:http(?: error)?[: ]+)([45]\d\d)\b').firstMatch(lower);
+  if (status != null) return 'HTTP '+status.group(1)!;
+  if (lower.contains('permission denied') || lower.contains('operation not permitted')) return 'permission denied';
+  if (lower.contains('connection refused')) return 'connection refused';
+  if (lower.contains('timed out') || lower.contains('timeout')) return 'timeout';
+  if (lower.contains('protocol') && lower.contains('whitelist')) return 'protocol not allowed';
+  if (lower.contains('decoder') || lower.contains('codec')) return 'decoder error';
+  if (lower.contains('format') || lower.contains('demux')) return 'media format error';
+  if (lower.contains('failed to open') || lower.contains('loading failed')) return 'media open failed';
+  return 'native player error';
+}
+
 class PlaybackOutcome {
   const PlaybackOutcome({this.failed = false, this.started = false,
-    this.mediaAttempted = false, this.progressSaved});
+    this.mediaAttempted = false, this.progressSaved, this.diagnostic});
   final bool failed;
   final bool started;
   final bool mediaAttempted;
   final bool? progressSaved;
+  final String? diagnostic;
 }
 
 /// Open a grant, present the integrated video screen, and always stop the
@@ -95,26 +170,45 @@ Future<Map<String, Object?>> presentMediaPlayback({
         requested = Map<String, Object?>.of(options)..['start_position_ms'] = startMs;
         continue;
       }
+      final streamError = await checkPlaybackStream(url, direct: mode == 'direct_play');
+      if (!context.mounted) return {'status': 200};
+      if (streamError != null) {
+        debugPrint('Lartheca playback: $mode stream check failed: $streamError');
+        return {'status': 502, 'body': {'mode': mode, 'diagnostic': streamError}};
+      }
+      debugPrint('Lartheca playback: $mode stream check OK');
       final offset = requested['start_position_ms'] as int? ?? 0;
-      final outcome = await Navigator.of(context, rootNavigator: true).push<PlaybackOutcome>(
-        MaterialPageRoute(builder: (_) => PlaybackScreen(
+      final resources = PlaybackResources();
+      final route = MaterialPageRoute<PlaybackOutcome>(builder: (_) => PlaybackScreen(
+          resources: resources,
           url: url, subtitle: subtitle, mode: mode,
           adaptive: requested['adaptive'] == true, burnedSubtitles: requested['subtitle_mode'] == 'burn',
           title: title, language: language,
           transport: transport, itemId: itemId, session: session, unlock: unlock,
           sourceOffsetMs: offset, clientStartMs: offset > 0 ? 0 : startMs,
           sourceDurationMs: sourceDurationMs,
-        )),
-      );
+        ));
+      PlaybackOutcome? outcome;
+      try {
+        outcome = await Navigator.of(context, rootNavigator: true).push(route);
+        await route.completed;
+      } finally {
+        await resources.dispose();
+      }
       if (outcome == null || !outcome.failed) {
         return {'status': 200, 'body': {'mode': mode,
           if (outcome?.progressSaved != null) 'progress_saved': outcome!.progressSaved}};
       }
       if (!outcome.mediaAttempted) {
-        return {'error': 'Player initialization failed', 'body': {'mode': mode}};
+        return {'error': 'Player initialization failed', 'body': {'mode': mode,
+          'diagnostic': outcome.diagnostic ?? 'initialization failed'}};
       }
-      if (!automatic || outcome.started || mode == 'hls') {
-        return {'status': 422, 'body': {'mode': mode}};
+      // Only a positively identified decoder/format issue warrants changing
+      // server modes. A transport or unknown error must not trigger a retry storm.
+      if (!automatic || outcome.started || mode == 'hls' ||
+          !const {'decoder error', 'media format error'}.contains(outcome.diagnostic)) {
+        return {'status': 422, 'body': {'mode': mode,
+          'diagnostic': outcome.diagnostic ?? 'native player error'}};
       }
       // Ask the server's capability policy to skip direct play, then use
       // explicit H.264 HLS if remux itself cannot start.
@@ -140,12 +234,13 @@ Future<Map<String, Object?>> presentMediaPlayback({
 
 class PlaybackScreen extends StatefulWidget {
   const PlaybackScreen({
-    super.key, required this.url, required this.subtitle, required this.mode,
+    super.key, required this.resources, required this.url, required this.subtitle, required this.mode,
     required this.adaptive, required this.burnedSubtitles, required this.title, required this.language,
     required this.transport, required this.itemId, required this.session,
     required this.unlock, required this.sourceOffsetMs, required this.clientStartMs,
     required this.sourceDurationMs,
   });
+  final PlaybackResources resources;
   final Uri url;
   final Uri? subtitle;
   final String mode;
@@ -185,6 +280,8 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   bool? _lastCompleted;
   Future<bool>? _saveInFlight;
   String? _notice;
+  String? _diagnostic;
+  String _stage = 'initialization';
 
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
   String get _mode => switch (widget.mode) {
@@ -202,7 +299,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
   Future<void> _initialize() async {
     try {
       _startupTimer = Timer(const Duration(seconds: 45), () {
-        if (!_started && !_closing && mounted) _fail();
+        if (!_started && !_closing && mounted) _fail('startup timeout');
       });
       MediaKit.ensureInitialized();
       final player = Player(configuration: const PlayerConfiguration(
@@ -211,29 +308,29 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         bufferSize: 32 * 1024 * 1024,
       ));
       _player = player;
+      widget.resources.player = player;
       final controller = VideoController(player,
         configuration: const VideoControllerConfiguration(hwdec: 'auto-safe'));
       _controller = controller;
       final native = player.platform;
       if (native is NativePlayer) {
         // Do not load scripts, external sidecars or unsafe playlists.
-        await native.setProperty('ytdl', 'no');
-        await native.setProperty('load-scripts', 'no');
-        await native.setProperty('autoload-files', 'no');
-        await native.setProperty('sub-auto', 'no');
-        await native.setProperty('audio-file-auto', 'no');
-        await native.setProperty('load-unsafe-playlists', 'no');
-        await native.setProperty('network-timeout', '20');
-        await native.setProperty('cache-on-disk', 'no');
-        await native.setProperty('save-position-on-quit', 'no');
-        if (widget.mode == 'direct_play') {
-          await native.setProperty('access-references', 'no');
+        final properties = <String, String>{
+          'ytdl': 'no', 'load-scripts': 'no', 'autoload-files': 'no',
+          'sub-auto': 'no', 'audio-file-auto': 'no',
+          'load-unsafe-playlists': 'no', 'network-timeout': '20',
+          'cache-on-disk': 'no', 'save-position-on-quit': 'no',
+          if (widget.mode == 'direct_play') 'access-references': 'no',
+        };
+        for (final entry in properties.entries) {
+          if (!mounted || _closing) return;
+          _stage = 'configuration: '+entry.key;
+          await native.setProperty(entry.key, entry.value);
         }
-        await native.setProperty('msg-level', 'all=no');
       }
       if (!mounted || _closing) return;
-      _subscriptions.add(player.stream.error.listen((_) {
-        if (!_closing && mounted) _fail();
+      _subscriptions.add(player.stream.error.listen((message) {
+        if (!_closing && mounted) _fail(playbackErrorCategory(message));
       }));
       _subscriptions.add(player.stream.position.listen((position) {
         if (_closing || !_opened) return;
@@ -262,18 +359,21 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         if (_started && !_closing) unawaited(_save());
       });
       setState(() {});
+      _stage = 'opening media';
       _mediaAttempted = true;
       await player.open(Media(widget.url.toString(),
         start: widget.clientStartMs > 0 ? Duration(milliseconds: widget.clientStartMs) : null),
         play: false);
       if (!mounted || _closing || _failed) return;
       _opened = true;
+      _stage = 'subtitle selection';
       if (widget.subtitle != null) {
         await player.setSubtitleTrack(SubtitleTrack.uri(widget.subtitle.toString()));
       } else {
         await player.setSubtitleTrack(SubtitleTrack.no());
       }
       if (!mounted || _closing || _failed) return;
+      _stage = 'starting playback';
       await player.play();
       // The first rendered frame is a stronger signal than a successful
       // open() call. Never mark a failed startup as watched.
@@ -284,13 +384,15 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         }
       }).catchError((Object _) {}));
     } catch (_) {
-      if (mounted && !_closing) _fail();
+      if (mounted && !_closing) _fail(_stage+' failed');
     }
   }
 
-  void _fail() {
+  void _fail(String diagnostic) {
     if (_failed || _closing) return;
     _failed = true;
+    _diagnostic = diagnostic;
+    debugPrint('Lartheca playback: '+widget.mode+': '+diagnostic);
     _startupTimer?.cancel();
     if (!_started) {
       // Allow the caller to choose the next permitted server mode.
@@ -342,24 +444,15 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _startupTimer?.cancel();
     _progressTimer?.cancel();
     final player = _player;
-    if (player != null) {
+    if (player != null && _opened) {
       try { await player.pause().timeout(const Duration(seconds: 5)); } catch (_) {}
     }
     if (_started && _opened && _observedProgress) await _save(force: true);
-    await _release();
+    // The route owner waits for route.completed before disposing native
+    // resources, so Video never sees a disposed controller during animation.
     if (mounted) Navigator.of(context).pop(PlaybackOutcome(
       failed: _failed, started: _started, mediaAttempted: _mediaAttempted,
-      progressSaved: _progressSaved));
-  }
-
-  Future<void> _release() async {
-    for (final subscription in _subscriptions) { await subscription.cancel(); }
-    _subscriptions.clear();
-    final player = _player;
-    _player = null;
-    if (player != null) {
-      try { await player.dispose().timeout(const Duration(seconds: 10)); } catch (_) {}
-    }
+      progressSaved: _progressSaved, diagnostic: _diagnostic));
   }
 
   @override
@@ -367,7 +460,10 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
     _closing = true;
     _startupTimer?.cancel();
     _progressTimer?.cancel();
-    unawaited(_release());
+    for (final subscription in _subscriptions) { unawaited(subscription.cancel()); }
+    _subscriptions.clear();
+    _player = null;
+    _controller = null;
     super.dispose();
   }
 
@@ -428,7 +524,7 @@ class _PlaybackScreenState extends State<PlaybackScreen> {
         ],
       ),
       body: Column(children: [
-        Expanded(child: _controller == null
+        Expanded(child: _closing || _controller == null
           ? const Center(child: CircularProgressIndicator())
           : Video(controller: _controller!, controls: AdaptiveVideoControls)),
         if (_notice != null)
