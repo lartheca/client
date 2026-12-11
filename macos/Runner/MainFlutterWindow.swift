@@ -335,6 +335,15 @@ class MainFlutterWindow: NSWindow {
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "openTrailer" {
+        guard let args = call.arguments as? [String: Any],
+              let key = args["key"] as? String, key.utf8.count == 11,
+              key.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
+              let url = URL(string: "https://www.youtube.com/watch?v=" + key) else {
+          result(false)
+          return
+        }
+        result(NSWorkspace.shared.open(url))
       } else if call.method == "setFloatingPlayback" {
         guard let self, let args = call.arguments as? [String: Any],
               let enabled = args["enabled"] as? Bool else {
