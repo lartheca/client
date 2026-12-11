@@ -52,13 +52,17 @@ Startup incompatibility can retry a permitted conversion mode; authentication
 failures and mid-play interruptions are not bypassed. A saved position first
 attempts a local seek in the original file, with a server start offset used for
 transcoding when needed. Manual H.264 and HEVC HLS quality is available from
-360p to 1080p, with an optional bitrate limit. Adaptive H.264 HLS uses aligned
+360p to 1080p, with an optional bitrate limit. Adaptive H.264 (MPEG-TS) and HEVC (fMP4) HLS use aligned
 360p and higher-resolution variants.
 
 Embedded audio and subtitle tracks can be selected in the player without
 server conversion. Server-side track selection remains available before
 playback and can trigger conversion; extracted WebVTT is delivered through
-the same grant and follows the server-rebased timeline. The player records
+the same grant and follows the server-rebased timeline. PGS and VobSub may
+be burned into non-adaptive SDR HLS starting at zero; original embedded
+tracks remain preferable in Direct Play. Dynamic HDR and experimental GPU
+pipelines are controlled by the server, not advertised as validated client
+capabilities. The player records
 absolute source progress per unlocked profile every 20 seconds when changed,
 and on close or natural completion, only after playback has actually advanced.
 The server must still accept the current profile unlock.
