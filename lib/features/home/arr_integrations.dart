@@ -94,8 +94,8 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
         IconButton(onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh),
           tooltip: _t('Test connections', 'Tester les connexions')),
       ]),
-      Text(_t('Connect your services here. Credentials are encrypted on the server.',
-        'Connectez vos services ici. Les identifiants sont chiffrés sur le serveur.')),
+      Text(_t('Connect your services here. Credentials are encrypted on the server. Configure acquisition rules in Downloads.',
+        'Connectez vos services ici. Les identifiants sont chiffrés sur le serveur. Réglez les acquisitions dans Téléchargements.')),
       if (_busy) const LinearProgressIndicator(),
       for (final service in _services) ...[
         Card(child: ListTile(
@@ -150,22 +150,14 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   final _url = TextEditingController();
   final _credential = TextEditingController();
   final _username = TextEditingController();
-  final _root = TextEditingController();
-  final _quality = TextEditingController();
   final _form = GlobalKey<FormState>();
   bool _busy = true;
   bool _loaded = false;
   bool _configured = false;
   bool _managed = false;
   bool _allowHTTP = false;
-  bool _enableRequests = false;
-  String _savedUrl = '';
-  List<String> _rootFolders = [];
-  Map<int, String> _qualityProfiles = {};
-  bool _loadingOptions = false;
   String? _message;
   bool get _qbit => widget.service == 'qbittorrent';
-  bool get _arr => widget.service == 'sonarr' || widget.service == 'radarr';
   String get _base => '/api/v1/admin/integrations/${widget.service}';
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
 
@@ -178,7 +170,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   @override
   void dispose() {
     _credential.clear();
-    for (final controller in [_url, _credential, _username, _root, _quality]) {
+    for (final controller in [_url, _credential, _username]) {
       controller.dispose();
     }
     super.dispose();
@@ -195,57 +187,17 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         return;
       }
       _url.text = data['url']?.toString() ?? '';
-      _savedUrl = _url.text;
       _username.text = data['username']?.toString() ?? '';
-      _root.text = data['root_folder']?.toString() ?? '';
-      final quality = data['quality_profile_id'];
-      _quality.text = quality is int && quality > 0 ? '$quality' : '';
       setState(() {
         _loaded = true;
         _configured = data['configured'] == true;
         _managed = data['managed_by_environment'] == true;
         _allowHTTP = data['allow_private_http'] == true;
-        _enableRequests = data['enable_requests'] == true;
       });
     } catch (_) {
       if (mounted) setState(() => _message = _error(null));
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _loadOptions() async {
-    if (_busy || _loadingOptions || !_configured || _url.text.trim() != _savedUrl) return;
-    setState(() { _loadingOptions = true; _message = null; });
-    try {
-      final result = await widget.transport.request('GET', '$_base/options',
-        session: widget.session, unlock: widget.unlock);
-      if (!mounted || _url.text.trim() != _savedUrl) return;
-      final data = result['body'];
-      if (result['status'] != 200 || data is! Map ||
-          data['root_folders'] is! List || data['quality_profiles'] is! List) {
-        setState(() => _message = _error(result['status']));
-        return;
-      }
-      final roots = (data['root_folders'] as List).whereType<String>().toSet().toList();
-      final profiles = <int, String>{};
-      for (final row in (data['quality_profiles'] as List).whereType<Map>()) {
-        if (row['id'] is int && row['name'] is String) {
-          profiles[row['id'] as int] = row['name'] as String;
-        }
-      }
-      setState(() {
-        _rootFolders = roots;
-        _qualityProfiles = profiles;
-        if (roots.isEmpty || profiles.isEmpty) {
-          _message = _t('Create a root folder and a quality profile in the service first.',
-            'Créez d’abord un dossier racine et un profil qualité dans le service.');
-        }
-      });
-    } catch (_) {
-      if (mounted) setState(() => _message = _error(null));
-    } finally {
-      if (mounted) setState(() => _loadingOptions = false);
     }
   }
 
@@ -279,10 +231,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         'url': _url.text.trim(),
         'credential': _credential.text,
         if (_qbit) 'username': _username.text.trim(),
-        if (_arr) 'root_folder': _root.text.trim(),
-        if (_arr) 'quality_profile_id': int.tryParse(_quality.text.trim()) ?? 0,
         'allow_private_http': _allowHTTP,
-        if (_arr) 'enable_requests': _enableRequests,
       });
       final result = await widget.transport.request(method,
         '$_base/${method == 'POST' ? 'test' : 'configuration'}',
@@ -329,9 +278,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
               Text(_t('Use an address reachable from the Lartheca server. In Docker, localhost means the server container.',
                 'Utilisez une adresse accessible depuis le serveur Lartheca. Dans Docker, localhost désigne le conteneur du serveur.')),
               const SizedBox(height: 12),
-              TextFormField(controller: _url, enabled: !_busy && !_loadingOptions, onChanged: (_) {
-                setState(() { _rootFolders = []; _qualityProfiles = {}; });
-              }, validator: (value) {
+              TextFormField(controller: _url, enabled: !_busy, validator: (value) {
                 final uri = Uri.tryParse(value?.trim() ?? '');
                 return uri == null || !uri.hasAuthority || uri.host.isEmpty ||
                     (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -350,45 +297,6 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
                 decoration: InputDecoration(labelText: _qbit ? _t('Web UI password', 'Mot de passe Web UI') : _t('API key', 'Clé API'),
                   helperText: _configured ? _t('Leave blank to keep the saved credential if the address is unchanged.', 'Laissez vide pour conserver la clé si l’adresse reste identique.') : null,
                   border: const OutlineInputBorder())),
-              if (_arr) ...[
-                const SizedBox(height: 12),
-                if (_configured) OutlinedButton.icon(
-                  onPressed: _busy || _loadingOptions || _url.text.trim() != _savedUrl ? null : _loadOptions,
-                  icon: const Icon(Icons.refresh),
-                  label: Text(_t('Load folders and quality profiles', 'Charger les dossiers et profils qualité'))),
-                if (_loadingOptions) const LinearProgressIndicator(),
-                if (_rootFolders.isNotEmpty)
-                  DropdownButton<String>(
-                    isExpanded: true,
-                    hint: Text(_t('Select a root folder', 'Choisir un dossier racine')),
-                    value: _rootFolders.contains(_root.text) ? _root.text : null,
-                    items: [for (final root in _rootFolders) DropdownMenuItem(value: root, child: Text(root, overflow: TextOverflow.ellipsis))],
-                    onChanged: _busy ? null : (value) {
-                      if (value != null) setState(() => _root.text = value);
-                    },
-                  ),
-                TextFormField(controller: _root, enabled: !_busy, onChanged: (_) => setState(() {}), validator: _enableRequests ? _required : null, decoration: InputDecoration(
-                  labelText: _enableRequests ? _t('Root folder', 'Dossier racine') : _t('Root folder (optional)', 'Dossier racine (facultatif)'), border: const OutlineInputBorder())),
-                const SizedBox(height: 12),
-                if (_qualityProfiles.isNotEmpty)
-                  DropdownButton<int>(
-                    isExpanded: true,
-                    hint: Text(_t('Select a quality profile', 'Choisir un profil qualité')),
-                    value: _qualityProfiles.containsKey(int.tryParse(_quality.text)) ? int.tryParse(_quality.text) : null,
-                    items: [for (final entry in _qualityProfiles.entries) DropdownMenuItem(value: entry.key, child: Text(entry.value, overflow: TextOverflow.ellipsis))],
-                    onChanged: _busy ? null : (value) {
-                      if (value != null) setState(() => _quality.text = '$value');
-                    },
-                  ),
-                TextFormField(controller: _quality, enabled: !_busy, onChanged: (_) => setState(() {}), keyboardType: TextInputType.number,
-                  validator: (value) => (_enableRequests || (value?.trim().isNotEmpty ?? false)) &&
-                    ((int.tryParse(value?.trim() ?? '') ?? 0) <= 0) ? _t('Enter a positive ID.', 'Saisissez un ID positif.') : null,
-                  decoration: InputDecoration(labelText: _enableRequests ? _t('Quality profile ID', 'ID du profil qualité') : _t('Quality profile ID (optional)', 'ID du profil qualité (facultatif)'), border: const OutlineInputBorder())),
-              ],
-              if (_arr) SwitchListTile(contentPadding: EdgeInsets.zero, value: _enableRequests,
-                onChanged: _busy ? null : (value) => setState(() => _enableRequests = value),
-                title: Text(_t('Enable administrator requests', 'Autoriser les demandes de contenu')),
-                subtitle: Text(_t('Select an existing root folder and quality profile in the service. Only authorized content may be requested.', 'Renseignez un dossier racine et un profil qualité existants dans le service. Demandez uniquement les contenus autorisés.'))),
               CheckboxListTile(contentPadding: EdgeInsets.zero, value: _allowHTTP,
                 onChanged: _busy ? null : (value) => setState(() => _allowHTTP = value ?? false),
                 title: Text(_t('Allow HTTP on a trusted private network', 'Autoriser HTTP sur un réseau privé de confiance')),
