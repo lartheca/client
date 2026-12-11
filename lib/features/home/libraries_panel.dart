@@ -10,6 +10,7 @@ import 'media_upload_dialog.dart';
 import 'media_probe.dart';
 import 'media_playback.dart';
 import 'tmdb_metadata.dart';
+import 'discovery_panel.dart';
 
 /// The library configuration is separate from the profile's visible catalogue.
 class LibrariesPanel extends StatefulWidget {
@@ -272,6 +273,10 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       _catalogGeneration++;
       setState(() { _parents.add(item); _reading = false; });
       _read();
+    } else if (!widget.admin && const ['movie', 'episode'].contains(item['kind'])) {
+      unawaited(openCinemaDetails(context, transport: widget.transport,
+        session: widget.session, unlock: widget.unlock, language: widget.language,
+        item: localCinemaItem(item)));
     } else {
       var playing = false;
       showDialog<void>(
