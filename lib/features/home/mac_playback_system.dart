@@ -24,7 +24,9 @@ class MacPlaybackSystem {
 
   static Future<void> toggleFullscreen() async {
     if (!Platform.isMacOS) return;
-    await _channel.invokeMethod<bool>('toggleFullscreen');
+    if (await _channel.invokeMethod<bool>('toggleFullscreen') != true) {
+      throw StateError('Native fullscreen unavailable');
+    }
   }
 
   Future<void> start() async {
@@ -69,6 +71,7 @@ class MacPlaybackSystem {
           'positionMs': duration > 0 ? absolute.clamp(0, duration).toInt() : absolute.clamp(0, 1 << 52).toInt(),
           'durationMs': duration > 0 ? duration : 0,
           'seekable': localDuration > 0,
+          'absoluteSeekable': localDuration > 0 && sourceOffsetMs == 0,
           'playing': state.playing && !state.buffering && !state.completed,
           'rate': state.rate.isFinite && state.rate > 0 ? state.rate : 1.0,
         });
@@ -99,6 +102,7 @@ class MacPlaybackSystem {
             await player.playOrPause();
           }
         case 'seek':
+          if (sourceOffsetMs != 0) return false;
           final ms = args['positionMs'];
           if (ms is! num || !ms.isFinite || state.duration <= Duration.zero) return false;
           final relative = (ms.round() - sourceOffsetMs).clamp(0, state.duration.inMilliseconds).toInt();
