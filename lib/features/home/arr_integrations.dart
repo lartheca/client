@@ -52,6 +52,62 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
     if (mounted && generation == _generation) setState(() => _busy = false);
   }
 
+
+  Future<void> _showConfiguration(String service) async {
+    final prefix = 'LARTHECA_${service.toUpperCase()}_';
+    final name = service[0].toUpperCase() + service.substring(1);
+    final port = service == 'prowlarr' ? 9696 : service == 'sonarr' ? 8989 : 7878;
+    final settings = [
+      '${prefix}URL=http://127.0.0.1:$port',
+      '${prefix}API_KEY=…',
+      if (service != 'prowlarr') ...[
+        '${prefix}ROOT_FOLDER=…',
+        '${prefix}QUALITY_PROFILE_ID=…',
+      ],
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(_t('Connect $name', 'Connecter $name')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_t(
+                'This version requires configuration on the Lartheca server. Open the service settings and find its API key under Settings > General.',
+                'Cette version exige une configuration sur le serveur Lartheca. Ouvrez les paramètres du service et récupérez sa clé API dans Paramètres > Général.',
+              )),
+              const SizedBox(height: 12),
+              Text(_t(
+                'Set these environment variables for the server process (the address below is an example):',
+                'Définissez ces variables d’environnement pour le processus serveur (l’adresse ci-dessous est un exemple) :',
+              )),
+              const SizedBox(height: 8),
+              SelectableText(settings.join('\n')),
+              const SizedBox(height: 12),
+              Text(_t(
+                'Use the actual address reachable from the server. If running in Docker, localhost refers to the Lartheca container. Prefer HTTPS; non-loopback HTTP requires LARTHECA_ARR_ALLOW_HTTP=true on a trusted private network.',
+                'Utilisez l’adresse réellement accessible depuis le serveur. Dans Docker, localhost désigne le conteneur Lartheca. Préférez HTTPS ; le HTTP hors boucle locale nécessite LARTHECA_ARR_ALLOW_HTTP=true sur un réseau privé de confiance.',
+              )),
+              const SizedBox(height: 8),
+              Text(_t(
+                'Restart the Lartheca server after configuration, then test the connection here. Never share your API key.',
+                'Redémarrez le serveur Lartheca après configuration, puis testez la connexion ici. Ne partagez jamais votre clé API.',
+              )),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(_t('Close', 'Fermer')),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -82,7 +138,13 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
                     : _status[service]!['can_request'] == true
                       ? _t('Connected · administrator requests enabled', 'Connecté · demandes administrateur activées')
                       : _t('Connected · requests disabled or incomplete configuration', 'Connecté · demandes désactivées ou configuration incomplète')),
-          trailing: Icon(_status[service]?['connected'] == true ? Icons.check_circle_outline : Icons.info_outline),
+          onTap: () => _showConfiguration(service),
+          trailing: IconButton(
+            onPressed: () => _showConfiguration(service),
+            tooltip: _t('Connection settings', 'Paramètres de connexion'),
+            icon: Icon(_status[service]?['connected'] == true
+              ? Icons.check_circle_outline : Icons.settings_outlined),
+          ),
         )),
       ],
       Text(_t('Only request content you are entitled to obtain. The configured service handles search, quality and transfer.',
