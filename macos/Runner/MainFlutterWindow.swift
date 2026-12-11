@@ -324,6 +324,19 @@ class MainFlutterWindow: NSWindow {
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "discordSocketDirectories" {
+        var directories = [NSTemporaryDirectory(), FileManager.default.temporaryDirectory.path]
+        let length = confstr(Int32(_CS_DARWIN_USER_TEMP_DIR), nil, 0)
+        if length > 0 && length <= 4096 {
+          var buffer = [CChar](repeating: 0, count: length)
+          let written = buffer.withUnsafeMutableBufferPointer {
+            confstr(Int32(_CS_DARWIN_USER_TEMP_DIR), $0.baseAddress, $0.count)
+          }
+          if written > 0 && written <= length {
+            directories.append(String(cString: buffer))
+          }
+        }
+        result(Array(Set(directories)).sorted())
       } else if call.method == "setFloatingPlayback" {
         guard let self, let args = call.arguments as? [String: Any],
               let enabled = args["enabled"] as? Bool else {
