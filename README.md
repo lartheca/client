@@ -41,9 +41,24 @@ To test the native macOS app, run the matching server development branch and ent
 
 On macOS, open an available film or episode from Libraries and choose Watch.
 Automatic mode advertises conservative SDR H.264/AAC capabilities; the matching
-server chooses direct play, direct stream, or HLS. Manual HLS quality is
-available from 360p to 1080p. Requires a server with the automatic playback
-contract and a configured media engine; remux and transcode require FFmpeg.
+server chooses direct play, direct stream, or HLS. Manual H.264 and HEVC HLS
+quality is available from 360p to 1080p, with an optional bitrate limit.
+Adaptive H.264 HLS uses the server's aligned 360p and higher-resolution variants
+(480p, 720p or 1080p). The source must be at least 480p.
+
+The probe endpoint supplies absolute stream indices for selecting audio and
+supported text subtitles before playback. The bridge accepts only the granted
+WebVTT resource and generated video assets. Extracted WebVTT is displayed as
+plain text and uses the server-rebased timeline when resuming. Image subtitles,
+original ASS/SSA styling, Dolby Vision and HDR10+ are not advertised.
+
+Saved progress is read with the current profile unlock. Direct Play seeks in
+AVPlayer; automatic and HLS modes can start encoding from the requested source
+offset. Direct Stream does not accept a nonzero server offset. The player
+periodically sends absolute source position (every 20 seconds when changed)
+and saves on close or natural completion. The server still requires a valid
+profile unlock for progress writes; expired or denied unlocks cause a visible
+save error, not a local success claim.
 
 The native core binds a short-lived HTTP bridge to 127.0.0.1 only, on an
 ephemeral port with a random per-playback path. It forwards only the selected
@@ -53,9 +68,13 @@ Closing the player aborts the listener and attempts to stop the server session.
 No public HTTP endpoint, full-file download, or external player is used.
 
 Validation before release: test direct play on compatible MP4, direct stream on
-H.264 MKV, HLS on incompatible codecs, pause/seek/volume/fullscreen, profile
-denial, session closure, and playback after a network interruption. The current
-client does not provide persisted progress or audio/subtitle selection.
+H.264 MKV, H.264 and HEVC HLS, adaptive switching, selected audio, plain text
+subtitles including nonzero HLS starts, absolute profile progress, profile
+denial, session closure, pause/seek/volume/fullscreen, and network interruption.
+Requires the server contract including progress, adaptive HLS and rebased
+WebVTT (server commit 7015110 or later), a configured engine, and FFmpeg for
+remux/transcode. Native macOS playback and the above paths still need end-to-end
+validation; implementation is not a release readiness claim.
 
 ## API client
 
