@@ -107,7 +107,8 @@ class MediaPlayback extends StatefulWidget {
 }
 
 class _MediaPlaybackState extends State<MediaPlayback> {
-  String _selection = 'auto';
+  // Original file is the default. Conversion is a deliberate user choice.
+  String _selection = 'direct_play';
   bool _busy = false;
   bool _loadingTracks = false;
   bool _tracksLoaded = false;
@@ -322,8 +323,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
           decoration: InputDecoration(labelText: _t('Playback mode', 'Mode de lecture')),
           isExpanded: true,
           items: [
-            DropdownMenuItem(value: 'auto', child: Text(_t('Automatic · original preferred', 'Automatique · original prioritaire'))),
-            const DropdownMenuItem(value: 'direct_play', child: Text('Direct Play')),
+            DropdownMenuItem(value: 'direct_play', child: Text(_t('Original quality · Direct Play', 'Qualité originale · Direct Play'))),
+            DropdownMenuItem(value: 'auto', child: Text(_t('Automatic · conversion allowed', 'Automatique · conversion autorisée'))),
             const DropdownMenuItem(value: 'direct_stream', child: Text('Direct Stream')),
             for (final height in ['360', '480', '720', '1080'])
               DropdownMenuItem(value: height, child: Text('HLS · H.264 · '+height+'p')),
@@ -345,6 +346,8 @@ class _MediaPlaybackState extends State<MediaPlayback> {
             });
           },
         ),
+        if (_selection == 'direct_play') Text(_t('Original video, audio and embedded subtitles. No server transcoding. Choose another mode only if needed.',
+          'Vidéo, audio et sous-titres intégrés d’origine. Aucun transcodage serveur. Choisissez un autre mode uniquement si nécessaire.'), style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: MediaDesign.space3),
         if (_selection != 'direct_play' && _selection != 'direct_stream') ...[
           DropdownButtonFormField<int>(
