@@ -94,6 +94,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
   Future<Map<Object?, Object?>>? _cinemaDetails;
   Future<Map<String, Object?>?>? _cinemaLocal;
   bool _cinemaBusy = false;
+  bool _personalBusy = false;
+  String? _personalError;
   String? _cinemaError;
   String? _acquisitionMessage;
   bool _acquisitionBusy = false;
@@ -602,17 +604,81 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           (id is String && body['id'] != id)) return null;
       final local = Map<String, Object?>.from(body);
       if (tmdb is int && associatedTMDB(local)?['id'] != tmdb) return null;
-      final progress = await widget.transport.request('GET',
-        '/api/v1/media/'+Uri.encodeComponent(local['id'] as String)+'/progress',
-        session: widget.session, unlock: widget.unlock);
-      final data = progress['body'];
-      if (progress['status'] == 200 && data is Map &&
-          data['position'] is int && (data['position'] as int) > 0 &&
-          data['completed'] == false) {
-        local['resume_ms'] = data['position'];
+      final base = '/api/v1/media/'+Uri.encodeComponent(local['id'] as String);
+      try {
+        final progress = await widget.transport.request('GET', '$base/progress',
+          session: widget.session, unlock: widget.unlock);
+        final data = progress['body'];
+        if (progress['status'] == 200 && data is Map<Object?, Object?> &&
+            data['position'] is int && data['completed'] is bool) {
+          local['watched'] = data['completed'];
+          if ((data['position'] as int) > 0 && data['completed'] == false) {
+            local['resume_ms'] = data['position'];
+          }
+        }
+      } catch (_) {
+        // Progress failure must not make an otherwise playable movie unavailable.
+      }
+      try {
+        final flags = await widget.transport.request('GET', '$base/flags',
+          session: widget.session, unlock: widget.unlock);
+        final values = flags['body'];
+        if (flags['status'] == 200 && values is Map<Object?, Object?> &&
+            values['favorite'] is bool && values['watchlist'] is bool) {
+          local['favorite'] = values['favorite'];
+          local['watchlist'] = values['watchlist'];
+        }
+      } catch (_) {
+        // Older servers still support playback.
       }
       return local;
     } catch (_) { return null; }
+  }
+
+  Future<void> _updateCinemaPersonal(Map<String, Object?> local, String action) async {
+    if (_personalBusy || _cinemaBusy) return;
+    if (action == 'clear_resume') {
+      final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+        title: Text(_label('Remove from continue watching?', 'Retirer de « À reprendre » ?')),
+        content: Text(_label('This resets the playback position without deleting the media.',
+          'La position de lecture sera remise à zéro, sans supprimer le fichier.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(_label('Cancel', 'Annuler'))),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(_label('Remove', 'Retirer'))),
+        ],
+      ));
+      if (!mounted || confirm != true || _personalBusy || _cinemaBusy) return;
+    }
+    final flags = action == 'favorite' || action == 'watchlist';
+    final body = flags ? <String, Object?>{
+      'favorite': action == 'favorite' ? local['favorite'] != true : local['favorite'],
+      'watchlist': action == 'watchlist' ? local['watchlist'] != true : local['watchlist'],
+    } : <String, Object?>{
+      'position': 0, 'completed': action == 'watched' && local['watched'] != true,
+    };
+    setState(() { _personalBusy = true; _personalError = null; });
+    try {
+      final result = await widget.transport.request('PUT',
+        '/api/v1/media/${Uri.encodeComponent(local['id'] as String)}/${flags ? "flags" : "progress"}',
+        session: widget.session, unlock: widget.unlock, body: jsonEncode(body));
+      if (!mounted) return;
+      if (result['status'] != 204) {
+        setState(() => _personalError = _label('Unable to save personal state.', 'Impossible d’enregistrer ce réglage personnel.'));
+        return;
+      }
+      final updated = Map<String, Object?>.of(local);
+      if (flags) {
+        updated.addAll(body);
+      } else {
+        updated['watched'] = body['completed'];
+        updated.remove('resume_ms');
+      }
+      setState(() => _cinemaLocal = Future.value(updated));
+    } catch (_) {
+      if (mounted) setState(() => _personalError = _label('Update not confirmed. Reopen this page to refresh.', 'Modification non confirmée. Rouvrez la fiche pour actualiser.'));
+    } finally {
+      if (mounted) setState(() => _personalBusy = false);
+    }
   }
 
   Future<void> _playCinema(Map<String, Object?> local, {int startMs = 0}) async {
@@ -954,8 +1020,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
 
   Widget _cinemaActions(Map<Object?, Object?> item, Map<Object?, Object?> details) => FutureBuilder<Map<String, Object?>?>(
     future: _cinemaLocal, builder: (context, snapshot) {
-      final local = snapshot.connectionState == ConnectionState.done ? snapshot.data : null;
-      final canPlay = local != null && Platform.isMacOS && !_cinemaBusy;
+      final local = snapshot.data;
+      final canPlay = local != null && Platform.isMacOS && !_cinemaBusy && !_personalBusy;
+      final flagsReady = local != null && local['favorite'] is bool && local['watchlist'] is bool;
+      final progressReady = local != null && local['watched'] is bool;
+      final canChange = !_personalBusy && !_cinemaBusy;
       final resume = local?['resume_ms'];
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: MediaDesign.space3, runSpacing: MediaDesign.space3, children: [
@@ -990,14 +1059,24 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           if (local == null && details['can_request'] == true) OutlinedButton.icon(
             onPressed: _acquisitionBusy ? null : () => _refreshAcquisition(item),
             icon: const Icon(Icons.refresh), label: Text(_label('Request status', 'Suivi de la demande'))),
-          for (final action in [
-            (_label('My list', 'Ma liste'), Icons.add),
-            (_label('Favorites', 'Favoris'), Icons.favorite_border),
-            (_label('Download', 'Télécharger'), Icons.download_outlined),
-            ('Collection', Icons.collections_bookmark_outlined),
-
-            (_label('Mark watched', 'Marquer comme regardé'), Icons.check),
-          ]) MediaAction(label: action.$1, icon: action.$2, state: MediaActionState.notImplemented),
+          MediaAction(label: local?['watchlist'] == true ? _label('In my list', 'Dans ma liste') : _label('My list', 'Ma liste'),
+            icon: local?['watchlist'] == true ? Icons.bookmark : Icons.bookmark_border,
+            state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
+            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'watchlist') : null),
+          MediaAction(label: local?['favorite'] == true ? _label('Favorited', 'En favoris') : _label('Favorites', 'Favoris'),
+            icon: local?['favorite'] == true ? Icons.favorite : Icons.favorite_border,
+            state: flagsReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
+            onPressed: flagsReady && canChange ? () => _updateCinemaPersonal(local, 'favorite') : null),
+          MediaAction(label: local?['watched'] == true ? _label('Mark unwatched', 'Marquer comme non regardé') : _label('Mark watched', 'Marquer comme regardé'),
+            icon: local?['watched'] == true ? Icons.check_circle : Icons.check,
+            state: progressReady && canChange ? MediaActionState.available : MediaActionState.unavailable,
+            onPressed: progressReady && canChange ? () => _updateCinemaPersonal(local, 'watched') : null),
+          if (local != null && resume is int)
+            MediaAction(label: _label('Remove from continue watching', 'Retirer de « À reprendre »'),
+              icon: Icons.remove_circle_outline, state: canChange ? MediaActionState.available : MediaActionState.unavailable,
+              onPressed: canChange ? () => _updateCinemaPersonal(local, 'clear_resume') : null),
+          MediaAction(label: _label('Download', 'Télécharger'), icon: Icons.download_outlined, state: MediaActionState.notImplemented),
+          const MediaAction(label: 'Collection', icon: Icons.collections_bookmark_outlined, state: MediaActionState.notImplemented),
         ]),
         const SizedBox(height: MediaDesign.space3),
         if (snapshot.connectionState != ConnectionState.done || _cinemaBusy)
@@ -1006,7 +1085,11 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
           Text(_label('Available in your library · Original quality', 'Disponible dans votre bibliothèque · Qualité originale'))
         else
           Text(_label('No playable local copy available.', 'Aucune copie locale accessible à la lecture.')),
-        if (_acquisitionBusy) const LinearProgressIndicator(),
+        if (_personalBusy || _acquisitionBusy) const LinearProgressIndicator(),
+        if (_personalError != null) Text(_personalError!),
+        if (local != null) MediaProbe(key: ValueKey(local['id']), transport: widget.transport,
+          session: widget.session, unlock: widget.unlock, itemId: local['id'] as String,
+          language: widget.language, autoLoad: true, compact: true),
         if (_acquisitionMessage != null || _trackingStale) _trackingPanel(),
         if (_cinemaError != null) Text(_cinemaError!),
       ]);
@@ -1025,8 +1108,9 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                 SliverToBoxAdapter(child: LayoutBuilder(builder: (context, constraints) {
                   final wide = constraints.maxWidth >= MediaDesign.desktop;
                   final inset = wide ? MediaDesign.space7 : MediaDesign.space6;
-                  final minHeight = MediaDesign.homeHero(
-                    constraints.maxWidth, MediaQuery.sizeOf(context).height);
+                  final windowHeight = MediaQuery.sizeOf(context).height;
+                  final minHeight = wide ? (windowHeight * .48).clamp(320.0, 620.0).toDouble()
+                    : MediaDesign.homeHero(constraints.maxWidth, windowHeight);
                   final overview = _detailText(data['overview']).isNotEmpty
                     ? _detailText(data['overview']) : _detailText(item['overview']);
                   return Stack(children: [
@@ -1052,7 +1136,7 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                       padding: EdgeInsets.fromLTRB(inset, 68, inset, MediaDesign.space6),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(maxWidth: wide
-                          ? (constraints.maxWidth * .56).clamp(360.0, 760.0).toDouble()
+                          ? (constraints.maxWidth * .66).clamp(360.0, 1200.0).toDouble()
                           : double.infinity),
                         child: Column(mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1105,7 +1189,8 @@ class _DiscoveryPanelState extends State<DiscoveryPanel> {
                       children: [
                         for (final tab in [(0, _label('About', 'À propos')), (1, _label('Cast', 'Distribution')), (2, _label('Crew', 'Équipe technique')), (3, _label('Similar titles', 'Contenus similaires'))])
                           InkWell(onTap: () => setState(() => _detailTab = tab.$1),
-                            child: Container(
+                            child: AnimatedContainer(
+                              duration: MediaDesign.motion(context), curve: Curves.easeOutCubic,
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                               decoration: BoxDecoration(border: Border(bottom: BorderSide(
                                 color: _detailTab == tab.$1 ? theme.colorScheme.primary : Colors.transparent,
