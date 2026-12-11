@@ -307,6 +307,7 @@ class MainFlutterWindow: NSWindow {
   private var playbackWindowFrame: NSRect?
   private var playbackWindowLevel: NSWindow.Level?
   private var playbackWindowMinimum: NSSize?
+  private var playbackWindowZoomEnabled: Bool?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -356,13 +357,15 @@ class MainFlutterWindow: NSWindow {
   private func setFloatingPlayback(_ enabled: Bool) -> Bool {
     if enabled {
       if playbackWindowFrame != nil { return true }
-      guard !styleMask.contains(.fullScreen), let screen = screen ?? NSScreen.main else { return false }
+      guard !styleMask.contains(.fullScreen), let screen = self.screen ?? NSScreen.main else { return false }
       playbackWindowFrame = frame
       playbackWindowLevel = level
       playbackWindowMinimum = minSize
+      playbackWindowZoomEnabled = standardWindowButton(.zoomButton)?.isEnabled
+      standardWindowButton(.zoomButton)?.isEnabled = false
       let visible = screen.visibleFrame
-      let width = min(CGFloat(480), visible.width)
-      let height = min(CGFloat(340), visible.height)
+      let width = min(CGFloat(480), max(1, visible.width - 24))
+      let height = min(CGFloat(340), max(1, visible.height - 24))
       minSize = NSSize(width: min(360, width), height: min(260, height))
       level = .floating
       setFrame(NSRect(x: visible.maxX - width - 12, y: visible.minY + 12,
@@ -375,6 +378,8 @@ class MainFlutterWindow: NSWindow {
     playbackWindowFrame = nil
     playbackWindowLevel = nil
     playbackWindowMinimum = nil
+    if let enabled = playbackWindowZoomEnabled { standardWindowButton(.zoomButton)?.isEnabled = enabled }
+    playbackWindowZoomEnabled = nil
     level = savedLevel
     minSize = savedMinimum
     setFrame(savedFrame, display: true, animate: true)
