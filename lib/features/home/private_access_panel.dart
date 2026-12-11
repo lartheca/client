@@ -5,8 +5,9 @@ import '../../core/api/native_transport.dart';
 
 class PrivateAccountGrant extends StatefulWidget {
   const PrivateAccountGrant({super.key, required this.transport, required this.session,
-    required this.unlock, required this.accountId, required this.language});
+    required this.unlock, required this.accountId, required this.language, this.onChanged});
   final NativeTransport transport;
+  final VoidCallback? onChanged;
   final String session, unlock, accountId, language;
 
   @override
@@ -39,6 +40,7 @@ class _PrivateAccountGrantState extends State<PrivateAccountGrant> {
         throw StateError('Grant not confirmed');
       }
       setState(() => _allowed = data['allowed'] as bool);
+      if (allowed != null) widget.onChanged?.call();
     } catch (_) {
       if (mounted) setState(() {
         _allowed = null;
