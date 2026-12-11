@@ -35,6 +35,13 @@ class _DownloadService extends StatefulWidget {
 class _DownloadServiceState extends State<_DownloadService> {
   bool _busy = true, _ready = false, _enabled = false;
   int _resolution = 0;
+  String _audio = 'auto', _priority = 'resolution';
+  bool _preferMulti = true, _languageRequired = false;
+  final Set<String> _subtitles = {};
+  static const _languageNames = <String, String>{
+    'fr': 'Français', 'en': 'English', 'de': 'Deutsch', 'es': 'Español',
+    'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語',
+  };
   List<Map<String, Object?>> _sizes = [];
   String? _message, _sizeMessage;
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
@@ -62,10 +69,27 @@ class _DownloadServiceState extends State<_DownloadService> {
         return;
       }
       final resolution = data['max_resolution'];
+      final languages = data['language_policy'];
       setState(() {
         _ready = true;
         _enabled = data['enabled'] == true;
         _resolution = const [0, 720, 1080, 2160].contains(resolution) ? resolution as int : 0;
+        _audio = 'auto';
+        _priority = 'resolution';
+        _preferMulti = true;
+        _languageRequired = false;
+        _subtitles.clear();
+        if (languages is Map<Object?, Object?>) {
+          final audio = languages['audio'];
+          if (audio is String && (audio == 'auto' || _languageNames.containsKey(audio))) _audio = audio;
+          _priority = languages['priority'] == 'language' ? 'language' : 'resolution';
+          _preferMulti = languages['prefer_multi'] != false;
+          _languageRequired = languages['required'] == true;
+          final subtitles = languages['subtitles'];
+          if (subtitles is List<Object?>) {
+            _subtitles.addAll(subtitles.whereType<String>().where(_languageNames.containsKey));
+          }
+        }
       });
       final sizes = await _request('GET', 'sizes');
       if (!mounted) return;
@@ -92,6 +116,11 @@ class _DownloadServiceState extends State<_DownloadService> {
     try {
       final result = await _request('PUT', 'policy', jsonEncode({
         'enabled': _enabled, 'max_resolution': _resolution,
+        'language_policy': {
+          'audio': _audio, 'prefer_multi': _preferMulti,
+          'required': _languageRequired, 'priority': _priority,
+          'subtitles': _subtitles.toList(),
+        },
       }));
       if (mounted) setState(() => _message = result['status'] == 204
         ? _t('Rules saved.', 'Règles enregistrées.')
@@ -149,6 +178,49 @@ class _DownloadServiceState extends State<_DownloadService> {
           onChanged: _busy ? null : (value) { if (value != null) setState(() => _resolution = value); }),
         Text(_t('The server selects a compatible provider profile and an unambiguous root folder. Availability and provider rules still apply.',
           'Le serveur choisit un profil compatible et un dossier racine non ambigu. La disponibilité et les règles du service restent applicables.')),
+        const Divider(),
+        Text(_t('Audio and subtitles', 'Audio et sous-titres'),
+          style: Theme.of(context).textTheme.titleMedium),
+        Text(_t('Preferred audio language', 'Langue audio préférée')),
+        DropdownButton<String>(isExpanded: true, value: _audio,
+          items: [
+            DropdownMenuItem(value: 'auto', child: Text(_t('Automatic (requesting profile)', 'Automatique (langue du profil)'))),
+            for (final entry in _languageNames.entries)
+              DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+          ],
+          onChanged: _busy ? null : (value) {
+            if (value != null) setState(() => _audio = value);
+          }),
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: _preferMulti,
+          onChanged: _busy ? null : (value) => setState(() => _preferMulti = value),
+          title: Text(_t('Prefer multilingual versions', 'Préférer les versions multilingues'))),
+        SwitchListTile(contentPadding: EdgeInsets.zero, value: _languageRequired,
+          onChanged: _busy ? null : (value) => setState(() => _languageRequired = value),
+          title: Text(_t('Preferred language is required', 'Langue préférée obligatoire')),
+          subtitle: Text(_t('Reject new requests if no existing provider profile enforces this language.',
+            'Refuse les nouvelles demandes si aucun profil du service n’impose cette langue.'))),
+        Text(_t('Selection priority', 'Priorité de sélection')),
+        DropdownButton<String>(isExpanded: true, value: _priority,
+          items: [
+            DropdownMenuItem(value: 'resolution', child: Text(_t('Resolution first', 'Résolution en priorité'))),
+            DropdownMenuItem(value: 'language', child: Text(_t('Language first', 'Langue en priorité'))),
+          ],
+          onChanged: _busy ? null : (value) {
+            if (value != null) setState(() => _priority = value);
+          }),
+        Text(_t('Existing provider profiles and explicit language rules are used. Release metadata may be inaccurate. Existing media are not changed.',
+          'Les profils existants et leurs règles de langue explicites sont utilisés. Les métadonnées peuvent être inexactes. Les contenus existants ne sont pas modifiés.')),
+        const SizedBox(height: 12),
+        Text(_t('Preferred subtitle languages', 'Langues de sous-titres préférées')),
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final entry in _languageNames.entries)
+            FilterChip(label: Text(entry.value), selected: _subtitles.contains(entry.key),
+              onSelected: _busy ? null : (selected) => setState(() {
+                if (selected) { _subtitles.add(entry.key); } else { _subtitles.remove(entry.key); }
+              })),
+        ]),
+        Text(_t('Saved preferences only; automatic subtitle retrieval is not yet supported.',
+          'Préférences enregistrées uniquement ; la récupération automatique des sous-titres n’est pas encore prise en charge.')),
         const SizedBox(height: 12),
         Align(alignment: Alignment.centerRight, child: FilledButton(onPressed: _busy ? null : _save, child: Text(_t('Save rules', 'Enregistrer les règles')))),
         const Divider(),
