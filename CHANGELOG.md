@@ -8,6 +8,10 @@ Every pull request that changes behavior, screens, supported platforms or depend
 
 ## [Unreleased]
 
+- Respect profile language for discovery and trailers, hide media sections without an accessible library, and expose acquisition opt-in with provider root folder and quality profile choices.
+
+- Play trailers in a native macOS sheet with the official YouTube embedded player, explicit third-party playback consent and no external browser launch.
+
 - Configure, test and remove acquisition service connections and qBittorrent from the administrator UI.
 
 ### Fixed

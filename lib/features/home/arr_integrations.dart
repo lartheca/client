@@ -19,7 +19,7 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
   bool _busy = false;
   int _generation = 0;
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
-  static const _services = ['prowlarr', 'sonarr', 'radarr', 'qbittorrent'];
+  static const _services = ['prowlarr', 'sonarr', 'radarr', 'qbittorrent', 'whisparr'];
 
   @override
   void initState() {
@@ -94,8 +94,8 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
         IconButton(onPressed: _busy ? null : _refresh, icon: const Icon(Icons.refresh),
           tooltip: _t('Test connections', 'Tester les connexions')),
       ]),
-      Text(_t('Connect your services here. Credentials are encrypted on the server.',
-        'Connectez vos services ici. Les identifiants sont chiffrés sur le serveur.')),
+      Text(_t('Connect your services here. Credentials are encrypted on the server. Configure acquisition rules in Downloads.',
+        'Connectez vos services ici. Les identifiants sont chiffrés sur le serveur. Réglez les acquisitions dans Téléchargements.')),
       if (_busy) const LinearProgressIndicator(),
       for (final service in _services) ...[
         Card(child: ListTile(
@@ -114,6 +114,8 @@ class _ArrIntegrationsState extends State<ArrIntegrations> {
                     ? _downloadStatus(_status[service]!)
                     : service == 'prowlarr'
                     ? _t('Connected · indexer management', 'Connecté · gestion des indexeurs')
+                    : service == 'whisparr'
+                    ? _t('Connected · private access not enabled', 'Connecté · accès privé non activé')
                     : _status[service]!['can_request'] == true
                       ? _t('Connected · administrator requests enabled', 'Connecté · demandes administrateur activées')
                       : _t('Connected · requests disabled or incomplete configuration', 'Connecté · demandes désactivées ou configuration incomplète')),
@@ -150,8 +152,6 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   final _url = TextEditingController();
   final _credential = TextEditingController();
   final _username = TextEditingController();
-  final _root = TextEditingController();
-  final _quality = TextEditingController();
   final _form = GlobalKey<FormState>();
   bool _busy = true;
   bool _loaded = false;
@@ -160,7 +160,6 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   bool _allowHTTP = false;
   String? _message;
   bool get _qbit => widget.service == 'qbittorrent';
-  bool get _arr => widget.service == 'sonarr' || widget.service == 'radarr';
   String get _base => '/api/v1/admin/integrations/${widget.service}';
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
 
@@ -173,7 +172,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   @override
   void dispose() {
     _credential.clear();
-    for (final controller in [_url, _credential, _username, _root, _quality]) {
+    for (final controller in [_url, _credential, _username]) {
       controller.dispose();
     }
     super.dispose();
@@ -191,9 +190,6 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
       }
       _url.text = data['url']?.toString() ?? '';
       _username.text = data['username']?.toString() ?? '';
-      _root.text = data['root_folder']?.toString() ?? '';
-      final quality = data['quality_profile_id'];
-      _quality.text = quality is int && quality > 0 ? '$quality' : '';
       setState(() {
         _loaded = true;
         _configured = data['configured'] == true;
@@ -237,8 +233,6 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
         'url': _url.text.trim(),
         'credential': _credential.text,
         if (_qbit) 'username': _username.text.trim(),
-        if (_arr) 'root_folder': _root.text.trim(),
-        if (_arr) 'quality_profile_id': int.tryParse(_quality.text.trim()) ?? 0,
         'allow_private_http': _allowHTTP,
       });
       final result = await widget.transport.request(method,
@@ -269,7 +263,7 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
   Widget build(BuildContext context) {
     final name = _qbit ? 'qBittorrent' : widget.service[0].toUpperCase()+widget.service.substring(1);
     final port = switch (widget.service) {
-      'sonarr' => 8989, 'radarr' => 7878, 'prowlarr' => 9696, _ => 8080,
+      'sonarr' => 8989, 'radarr' => 7878, 'prowlarr' => 9696, 'whisparr' => 6969, _ => 8080,
     };
     return PopScope(
       canPop: !_busy,
@@ -300,21 +294,11 @@ class _IntegrationDialogState extends State<_IntegrationDialog> {
                   decoration: InputDecoration(labelText: _t('Web UI username', 'Identifiant Web UI'), border: const OutlineInputBorder())),
               ],
               const SizedBox(height: 12),
-              TextFormField(controller: _credential, enabled: !_busy, validator: _required,
+              TextFormField(controller: _credential, enabled: !_busy, validator: _configured ? null : _required,
                 obscureText: true, autocorrect: false, enableSuggestions: false,
                 decoration: InputDecoration(labelText: _qbit ? _t('Web UI password', 'Mot de passe Web UI') : _t('API key', 'Clé API'),
-                  helperText: _configured ? _t('Re-enter the credential to modify or test.', 'Ressaisissez le secret pour modifier ou tester.') : null,
+                  helperText: _configured ? _t('Leave blank to keep the saved credential if the address is unchanged.', 'Laissez vide pour conserver la clé si l’adresse reste identique.') : null,
                   border: const OutlineInputBorder())),
-              if (_arr) ...[
-                const SizedBox(height: 12),
-                TextFormField(controller: _root, enabled: !_busy, decoration: InputDecoration(
-                  labelText: _t('Root folder (optional)', 'Dossier racine (facultatif)'), border: const OutlineInputBorder())),
-                const SizedBox(height: 12),
-                TextFormField(controller: _quality, enabled: !_busy, keyboardType: TextInputType.number,
-                  validator: (value) => value != null && value.trim().isNotEmpty &&
-                    ((int.tryParse(value.trim()) ?? 0) <= 0) ? _t('Enter a positive ID.', 'Saisissez un ID positif.') : null,
-                  decoration: InputDecoration(labelText: _t('Quality profile ID (optional)', 'ID du profil qualité (facultatif)'), border: const OutlineInputBorder())),
-              ],
               CheckboxListTile(contentPadding: EdgeInsets.zero, value: _allowHTTP,
                 onChanged: _busy ? null : (value) => setState(() => _allowHTTP = value ?? false),
                 title: Text(_t('Allow HTTP on a trusted private network', 'Autoriser HTTP sur un réseau privé de confiance')),

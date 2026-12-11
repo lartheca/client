@@ -65,6 +65,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       : [];
 
   String _type(Object? type) => switch (type) {
+    'private' => _t('Private', 'Privée'),
     'movies' || 'movie' => _t('Movies', 'Films'),
     'series' => _t('Series', 'Séries'),
     'season' => _t('Season', 'Saison'),
@@ -78,6 +79,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
   };
 
   IconData _icon(Object? type) => switch (type) {
+    'private' => Icons.lock_outline,
     'movies' || 'movie' => Icons.movie_outlined,
     'series' || 'season' || 'episode' => Icons.tv,
     'music' || 'artist' || 'album' || 'track' => Icons.music_note,
@@ -204,8 +206,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       setState(() {
         _items = [];
         _cursor = null;
-        _catalogError = _t('Enable the library to browse its catalogue.',
-          'Activez la bibliothèque pour consulter son catalogue.');
+        _catalogError = _selected?['is_restricted'] == true
+          ? _t('Private reservation: catalogue access is not available.', 'Bibliothèque réservée : le catalogue privé n’est pas disponible.')
+          : _t('Enable the library to browse its catalogue.', 'Activez la bibliothèque pour consulter son catalogue.');
       });
       return;
     }
@@ -341,7 +344,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
 
   Future<void> _setEnabled(bool enabled) async {
     final id = _selected?['id'];
-    if (!widget.admin || id is! String || _mutating) return;
+    if (!widget.admin || id is! String || _mutating || _selected?['is_restricted'] == true) return;
     if (!enabled) {
       final confirmed = await _confirm(
         _t('Disable library?', 'Désactiver la bibliothèque ?'),
@@ -370,7 +373,9 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
     if (!widget.admin || id is! String || _mutating || _selected?['enabled'] == true) return;
     final confirmed = await _confirm(
       _t('Remove empty library?', 'Supprimer la bibliothèque vide ?'),
-      _t('Only an empty, disabled library can be removed. No files are deleted. For a populated library, keep it disabled to preserve progress and metadata.',
+      _selected?['is_restricted'] == true
+        ? _t('Only an empty reserved folder can be released. No files are deleted.', 'Seul un dossier réservé vide peut être libéré. Aucun fichier ne sera effacé.')
+        : _t('Only an empty, disabled library can be removed. No files are deleted. For a populated library, keep it disabled to preserve progress and metadata.',
         'Seule une bibliothèque vide et désactivée peut être supprimée. Aucun fichier ne sera effacé. Pour une bibliothèque contenant des médias, conservez-la désactivée afin de préserver les métadonnées et la progression.'));
     if (!mounted || !confirmed) return;
     await _mutate('DELETE', '$_adminPath/${Uri.encodeComponent(id)}', null, 204,
@@ -385,7 +390,13 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
       final result = await _request(method, path, body);
       if (!mounted) return;
       if (result['status'] != expected) {
-        setState(() => _message = _failure(result['status']));
+        final problem = result['body'];
+        setState(() => _message = problem is Map && problem['title'] == 'Invalid library folders'
+          ? _t('Use an existing folder inside the server media root (for example movies), without symbolic links.',
+              'Utilisez un dossier existant dans la racine média du serveur (par exemple movies), sans lien symbolique.')
+          : problem is Map && problem['title'] == 'Reserved folder is not empty'
+            ? _t('The reserved folder must be empty before removal.', 'Le dossier réservé doit être vide avant sa suppression.')
+            : _failure(result['status']));
         return;
       }
       if (remove) _back();
@@ -511,6 +522,8 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
           Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SwitchListTile(
               title: Text(_t('Library enabled', 'Bibliothèque active')),
+              subtitle: selected['is_restricted'] == true
+                ? Text(_t('Reserved and isolated from the ordinary catalogue.', 'Dossier réservé et isolé du catalogue général.')) : null,
               value: selected['enabled'] == true,
               onChanged: _mutating || selected['is_restricted'] == true || selected['media_type'] == 'legacy'
                 ? null : _setEnabled),
@@ -528,7 +541,7 @@ class _LibrariesPanelState extends State<LibrariesPanel> {
                 OutlinedButton.icon(onPressed: _mutating || !_canScan ? null : () => _scan(),
                   icon: const Icon(Icons.sync), label: Text(_t('Scan and identify', 'Analyser et identifier'))),
                 OutlinedButton.icon(
-                  onPressed: _mutating || selected['enabled'] == true || selected['is_restricted'] == true ||
+                  onPressed: _mutating || selected['enabled'] == true ||
                     selected['media_type'] == 'legacy' ? null : _delete,
                   icon: const Icon(Icons.delete_outline), label: Text(_t('Delete library', 'Supprimer la bibliothèque'))),
               ],
@@ -628,6 +641,7 @@ class _LibraryEditorState extends State<_LibraryEditor> {
     ? widget.library!['paths'] as List : []).join('\n'));
   late String _kind = widget.library?['media_type']?.toString() ?? 'movies';
   bool _enabled = true;
+  bool _restricted = false;
 
   String _t(String en, String fr) => widget.language == 'fr' ? fr : en;
   List<String> get _roots => _paths.text.split('\n').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
@@ -661,21 +675,30 @@ class _LibraryEditorState extends State<_LibraryEditor> {
                 ('music', _t('Music', 'Musique')), ('books', _t('Books', 'Livres')),
                 ('comics', _t('Comics', 'BD et comics')), ('manga', 'Mangas'),
                 ('audiobooks', _t('Audiobooks', 'Livres audio')),
+                ('private', _t('Private', 'Privée')),
               ]) DropdownMenuItem(value: entry.$1, child: Text(entry.$2)),
             ],
-            onChanged: edit ? null : (value) { if (value != null) setState(() => _kind = value); },
+            onChanged: edit ? null : (value) {
+              if (value != null) setState(() {
+                _kind = value;
+                if (value == 'private') {
+                  _restricted = true;
+                  _enabled = false;
+                }
+              });
+            },
           ),
           const SizedBox(height: MediaDesign.space4),
           TextFormField(controller: _paths, minLines: 3, maxLines: 6,
             decoration: InputDecoration(labelText: _t('Server folders', 'Dossiers du serveur'),
-              hintText: '/media/films',
-              helperText: _t('One absolute server path per line.', 'Un chemin absolu du serveur par ligne.'),
+              hintText: _kind == 'private' ? 'private' : 'movies',
+              helperText: _t('One folder per line, relative to the media root or an absolute server path.', 'Un dossier par ligne, relatif à la racine média ou chemin absolu du serveur.'),
               helperMaxLines: 2),
             validator: (_) {
               final roots = _roots;
               if (roots.isEmpty || roots.length > 16 || roots.toSet().length != roots.length ||
-                  roots.any((p) => !p.startsWith('/') || p.length > 1024)) {
-                return _t('Enter 1–16 distinct absolute paths.', 'Saisissez 1 à 16 chemins absolus distincts.');
+                  roots.any((p) => p.length > 1024 || p.split('/').contains('..'))) {
+                return _t('Enter 1–16 distinct folder paths.', 'Saisissez 1 à 16 chemins de dossiers distincts.');
               }
               if (edit && (widget.library!['paths'] is List) &&
                   (widget.library!['paths'] as List).any((p) => !roots.contains(p))) {
@@ -683,9 +706,19 @@ class _LibraryEditorState extends State<_LibraryEditor> {
               }
               return null;
             }),
-          if (!edit) SwitchListTile(contentPadding: EdgeInsets.zero,
-            title: Text(_t('Enable library', 'Activer la bibliothèque')),
-            value: _enabled, onChanged: (value) => setState(() => _enabled = value)),
+          if (!edit) ...[
+            SwitchListTile(contentPadding: EdgeInsets.zero,
+              title: Text(_t('Reserve a private library', 'Réserver une bibliothèque privée')),
+              subtitle: Text(_t('Kept disabled and hidden from all profiles until dedicated authorization is available.',
+                'Reste désactivée et masquée pour tous les profils tant que l’accès privé dédié n’est pas disponible.')),
+              value: _restricted, onChanged: _kind == 'private' ? null : (value) => setState(() {
+                _restricted = value;
+                if (value) _enabled = false;
+              })),
+            SwitchListTile(contentPadding: EdgeInsets.zero,
+              title: Text(_t('Enable library', 'Activer la bibliothèque')),
+              value: _enabled, onChanged: _restricted ? null : (value) => setState(() => _enabled = value)),
+          ],
           if (edit) Padding(padding: const EdgeInsets.only(top: MediaDesign.space3),
             child: Text(_t('You can rename the library and add folders. Existing folders and media type are preserved.',
               'Vous pouvez renommer la bibliothèque et ajouter des dossiers. Les dossiers existants et le type de média sont conservés.'))),
@@ -697,7 +730,8 @@ class _LibraryEditorState extends State<_LibraryEditor> {
           if (!_form.currentState!.validate()) return;
           Navigator.pop(context, <String, Object?>{
             'name': _name.text.trim(), 'paths': _roots,
-            if (!edit) ...{'media_type': _kind, 'enabled': _enabled},
+            if (!edit) ...{'media_type': _kind, 'enabled': _kind == 'private' ? false : _enabled,
+              if (_restricted || _kind == 'private') 'is_restricted': true},
           });
         }, child: Text(_t('Save', 'Enregistrer'))),
       ],

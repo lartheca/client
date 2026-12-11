@@ -1,4 +1,5 @@
 import Cocoa
+import WebKit
 import MediaPlayer
 import CryptoKit
 import AppIntents
@@ -303,6 +304,7 @@ struct LarthecaShortcuts: AppShortcutsProvider {
 
 class MainFlutterWindow: NSWindow {
   private let transport = NativeTransport()
+  private var trailerSheet: NSWindow?
   private var originalIcon: NSImage?
   private var brandingName = "Lartheca"
   private var playbackWindowFrame: NSRect?
@@ -336,14 +338,14 @@ class MainFlutterWindow: NSWindow {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
       } else if call.method == "openTrailer" {
-        guard let args = call.arguments as? [String: Any],
-              let key = args["key"] as? String, key.utf8.count == 11,
-              key.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil,
-              let url = URL(string: "https://www.youtube.com/watch?v=" + key) else {
+        guard let self, let args = call.arguments as? [String: Any],
+              let key = args["key"] as? String,
+              TrailerSheetController.validKey(key) else {
           result(false)
           return
         }
-        result(NSWorkspace.shared.open(url))
+        let french = args["language"] as? String == "fr"
+        result(self.presentTrailer(key: key, french: french))
       } else if call.method == "setFloatingPlayback" {
         guard let self, let args = call.arguments as? [String: Any],
               let enabled = args["enabled"] as? Bool else {
@@ -366,6 +368,7 @@ class MainFlutterWindow: NSWindow {
       } else {
         if ["playbackStop", "disconnect", "clearSession", "forget"].contains(call.method) {
           self?.clearSystemPlayback()
+          if call.method != "playbackStop" { self?.closeTrailer() }
         }
         transport.invoke(call, result: result)
       }
@@ -373,6 +376,38 @@ class MainFlutterWindow: NSWindow {
 
     originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  private func presentTrailer(key: String, french: Bool) -> Bool {
+    guard attachedSheet == nil, trailerSheet == nil,
+          let bundleID = Bundle.main.bundleIdentifier,
+          let origin = TrailerSheetController.appOrigin(bundleID) else { return false }
+    let width = min(900, max(500, contentLayoutRect.width - 48))
+    let controller = TrailerSheetController(key: key, origin: origin, french: french)
+    let sheet = NSWindow(contentViewController: controller)
+    sheet.styleMask = [.titled]
+    sheet.title = french ? "Bande-annonce" : "Trailer"
+    sheet.isReleasedWhenClosed = false
+    sheet.setContentSize(NSSize(width: width, height: width * 9 / 16 + 100))
+    controller.onClose = { [weak self] in self?.closeTrailer() }
+    trailerSheet = sheet
+    beginSheet(sheet) { [weak self, weak sheet, weak controller] _ in
+      controller?.stop()
+      sheet?.orderOut(nil)
+      self?.trailerSheet = nil
+    }
+    return true
+  }
+
+  private func closeTrailer() {
+    guard let sheet = trailerSheet else { return }
+    (sheet.contentViewController as? TrailerSheetController)?.stop()
+    if attachedSheet === sheet {
+      endSheet(sheet)
+    } else {
+      sheet.orderOut(nil)
+      trailerSheet = nil
+    }
   }
 
   // Apple's system media UI controls the active Lartheca player, not a second
@@ -626,5 +661,163 @@ class MainFlutterWindow: NSWindow {
         result(FlutterError(code: "IMAGE_READ", message: "Unable to read the selected image.", details: nil))
       }
     }
+  }
+}
+
+
+// A separate, ephemeral WebKit context is never given a server ticket,
+// session, credential or native transport channel. No external URL launcher.
+final class TrailerSheetController: NSViewController, WKNavigationDelegate, WKUIDelegate {
+  let key: String
+  let origin: URL
+  let french: Bool
+  var onClose: (() -> Void)?
+  private var player: WKWebView?
+  private let status = NSTextField(wrappingLabelWithString: "")
+  private let playButton = NSButton(title: "", target: nil, action: nil)
+  private let playerContainer = NSView()
+
+  static func validKey(_ key: String) -> Bool {
+    key.utf8.count == 11 &&
+      key.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil
+  }
+
+  static func appOrigin(_ bundleID: String) -> URL? {
+    guard bundleID.range(of: "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$",
+                         options: .regularExpression) != nil else { return nil }
+    return URL(string: "https://" + bundleID.lowercased() + "/")
+  }
+
+  init(key: String, origin: URL, french: Bool) {
+    self.key = key
+    self.origin = origin
+    self.french = french
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { return nil }
+
+  private func text(_ en: String, _ fr: String) -> String { french ? fr : en }
+
+  override func loadView() {
+    view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 550))
+    playerContainer.wantsLayer = true
+    playerContainer.layer?.backgroundColor = NSColor.black.cgColor
+    status.stringValue = text(
+      "This trailer is hosted by YouTube. Playing it shares your IP address and the video ID with YouTube.",
+      "Cette bande-annonce est hébergée par YouTube. La lecture transmet votre adresse IP et l’identifiant de la vidéo à YouTube.")
+    status.maximumNumberOfLines = 0
+    playButton.title = text("Play trailer", "Lire la bande-annonce")
+    playButton.target = self
+    playButton.action = #selector(play)
+    playButton.bezelStyle = .rounded
+    let close = NSButton(title: text("Close", "Fermer"), target: self, action: #selector(closeSheet))
+    close.keyEquivalent = "\u{1b}"
+    close.bezelStyle = .rounded
+    let buttons = NSStackView(views: [playButton, close])
+    buttons.orientation = .horizontal
+    buttons.spacing = 12
+    for item in [playerContainer, status, buttons] {
+      item.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(item)
+    }
+    NSLayoutConstraint.activate([
+      playerContainer.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+      playerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+      playerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
+      playerContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 270),
+      status.topAnchor.constraint(equalTo: playerContainer.bottomAnchor, constant: 10),
+      status.leadingAnchor.constraint(equalTo: playerContainer.leadingAnchor),
+      status.trailingAnchor.constraint(equalTo: playerContainer.trailingAnchor),
+      buttons.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 8),
+      buttons.trailingAnchor.constraint(equalTo: playerContainer.trailingAnchor),
+      buttons.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12),
+    ])
+  }
+
+  @objc private func play() {
+    guard player == nil, Self.validKey(key) else { return }
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    let web = WKWebView(frame: .zero, configuration: config)
+    web.navigationDelegate = self
+    web.uiDelegate = self
+    web.translatesAutoresizingMaskIntoConstraints = false
+    playerContainer.addSubview(web)
+    NSLayoutConstraint.activate([
+      web.topAnchor.constraint(equalTo: playerContainer.topAnchor),
+      web.bottomAnchor.constraint(equalTo: playerContainer.bottomAnchor),
+      web.leadingAnchor.constraint(equalTo: playerContainer.leadingAnchor),
+      web.trailingAnchor.constraint(equalTo: playerContainer.trailingAnchor),
+    ])
+    player = web
+    playButton.isEnabled = false
+    status.stringValue = text("YouTube player · use the video controls to play.", "Lecteur YouTube · utilisez les commandes de la vidéo.")
+    // The local document's base URL identifies this app to YouTube as required
+    // by its embedded-player policy. Only a strictly validated video ID enters HTML.
+    let html = """
+    <!doctype html><html><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <style>html,body{margin:0;width:100%;height:100%;background:#000}iframe{display:block;width:100%;height:100%;border:0}</style>
+    </head><body><iframe title="YouTube trailer"
+    src="https://www.youtube-nocookie.com/embed/\(key)?rel=0&amp;playsinline=1&amp;autoplay=1"
+    allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
+    """
+    web.loadHTMLString(html, baseURL: origin)
+  }
+
+  @objc private func closeSheet() { onClose?() }
+
+  func stop() {
+    guard let web = player else { return }
+    web.navigationDelegate = nil
+    web.uiDelegate = nil
+    web.stopLoading()
+    web.loadHTMLString("", baseURL: nil)
+    web.removeFromSuperview()
+    player = nil
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let url = navigationAction.request.url, let frame = navigationAction.targetFrame else {
+      decisionHandler(.cancel)
+      return
+    }
+    // Never open a popup or hand off a navigation to another application.
+    // Keep the main document local; the embedded player may load its HTTPS frames.
+    if frame.isMainFrame {
+      let local = url.absoluteString == origin.absoluteString ||
+        url.absoluteString == "about:blank"
+      decisionHandler(local ? .allow : .cancel)
+    } else {
+      decisionHandler(url.scheme == "https" || url.absoluteString == "about:blank" ? .allow : .cancel)
+    }
+  }
+
+  func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+               for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    nil
+  }
+
+  private func showFailure() {
+    stop()
+    playButton.title = text("Retry", "Réessayer")
+    playButton.isEnabled = true
+    status.stringValue = text("Trailer unavailable. Check your connection or try again.",
+                              "Bande-annonce indisponible. Vérifiez la connexion ou réessayez.")
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    if (error as NSError).code != NSURLErrorCancelled { showFailure() }
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if (error as NSError).code != NSURLErrorCancelled { showFailure() }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    showFailure()
   }
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import '../../core/appearance/server_appearance.dart';
 import '../../core/appearance/appearance_assets.dart';
 
@@ -14,9 +15,13 @@ import 'change_password_dialog.dart';
 import 'account_admin_dialog.dart';
 import 'provider_credential_card.dart';
 import 'arr_integrations.dart';
+import 'download_settings.dart';
 import 'discovery_panel.dart';
 import 'libraries_panel.dart';
 import 'personalized_home.dart';
+import 'home_preferences.dart';
+import 'private_access_panel.dart';
+import 'private_unlock_panel.dart';
 import 'server_health_card.dart';
 import '../../core/design/media_design.dart';
 import 'package:flutter/services.dart';
@@ -55,6 +60,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   Uint8List? _logo;
   Uint8List? _background;
   Timer? _appearanceTimer;
+  bool _checkingUnlock = false;
+  bool _unlockInvalid = false;
+  DateTime? _lastUnlockRenewalAttempt;
   bool _fetchingAppearance = false;
   bool _editingAppearance = false;
   bool _appearanceAvailable = false;
@@ -84,7 +92,24 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   bool _savingLanguage = false;
   String? _languageMessage;
   static const _languages = {'en': 'English', 'fr': 'Français', 'de': 'Deutsch', 'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'nl': 'Nederlands', 'ja': '日本語'};
+  String _personalLanguage = '';
+  bool _profileLanguageReady = false;
+  bool _savingPersonalLanguage = false;
+  String? _personalLanguageMessage;
+  Set<String>? _libraryTypes;
+  bool _loadingLibraryTypes = false;
+  String get _effectiveLanguage => _personalLanguage.isNotEmpty ? _personalLanguage : _appearance.string('default_language', 'en');
+  bool get _hasMovies => _libraryTypes?.contains('movies') == true;
+  bool get _hasSeries => _libraryTypes?.contains('series') == true;
   int _universe = 0;
+  Map<String, Object?>? _privateAccess;
+  bool _privateBusy = false;
+  int _privateGeneration = 0;
+  String? _privateError;
+  bool get _hasPrivate => _privateAccess?['profile_allowed'] == true;
+  bool get _canManagePrivate => _privateAccess?['can_manage'] == true;
+  HomePreferences _homePreferences = const HomePreferences();
+  bool _homePreferencesBusy = false;
   bool _compactSidebar = false;
   final _streamScroll = ScrollController();
   final _globalSearch = TextEditingController();
@@ -116,16 +141,242 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
     _loadDevices();
     _loadAppearance();
     _loadOwnProfiles();
-    _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) => _loadAppearance());
+    _loadPersonalLanguage();
+    _loadHomePreferences();
+    _loadPrivateAccess();
+    _loadLibraryTypes();
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onProfilePointer);
+    HardwareKeyboard.instance.addHandler(_onProfileKey);
+    unawaited(_checkProfileUnlock());
+    _appearanceTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      _loadAppearance();
+      _loadLibraryTypes();
+      _loadPrivateAccess();
+      unawaited(_checkProfileUnlock());
+    });
   }
 
   @override
   void dispose() {
     _appearanceTimer?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onProfilePointer);
+    HardwareKeyboard.instance.removeHandler(_onProfileKey);
     _streamScroll.dispose();
     _globalSearch.removeListener(_onSearchChanged);
     _globalSearch.dispose();
     super.dispose();
+  }
+
+  // Only actual input renews the unlock. Background refreshes merely check it.
+  void _onProfilePointer(PointerEvent event) {
+    if (event is PointerDownEvent || event is PointerSignalEvent) _onProfileActivity();
+  }
+
+  bool _onProfileKey(KeyEvent event) {
+    if (event is KeyDownEvent) _onProfileActivity();
+    return false;
+  }
+
+  void _onProfileActivity() {
+    if (!mounted || _unlockInvalid || _signingOut || _checkingUnlock) return;
+    final now = DateTime.now();
+    final last = _lastUnlockRenewalAttempt;
+    if (last != null && now.difference(last) < const Duration(minutes: 5)) return;
+    _lastUnlockRenewalAttempt = now;
+    unawaited(_checkProfileUnlock(renew: true));
+  }
+
+  Future<void> _checkProfileUnlock({bool renew = false}) async {
+    if (!mounted || _checkingUnlock || _unlockInvalid || _signingOut) return;
+    _checkingUnlock = true;
+    try {
+      final result = await widget.transport.request(renew ? 'POST' : 'GET',
+        '/api/v1/profile/unlock', session: widget.session, unlock: widget.unlock);
+      if (!mounted || _signingOut || _unlockInvalid) return;
+      final status = result['status'];
+      if (status == 401 || status == 403) {
+        _unlockInvalid = true;
+        // Dismiss details and dialogs above this screen before returning to
+        // profile selection; do not treat unrelated permission failures as expiry.
+        final homeRoute = ModalRoute.of(context);
+        if (homeRoute != null && homeRoute.isActive) {
+          Navigator.of(context).popUntil((route) => route == homeRoute);
+        }
+        widget.onLock();
+      } else if (renew && status != 200) {
+        _lastUnlockRenewalAttempt = _unlockRetryTimestamp();
+      }
+    } catch (_) {
+      // A temporary connection failure does not invalidate a profile.
+      if (renew) _lastUnlockRenewalAttempt = _unlockRetryTimestamp();
+    } finally {
+      _checkingUnlock = false;
+    }
+  }
+
+  DateTime _unlockRetryTimestamp() => DateTime.now().subtract(const Duration(minutes: 4, seconds: 30));
+
+  Future<void> _loadHomePreferences() async {
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/home-preferences',
+        session: widget.session, unlock: widget.unlock);
+      final preferences = HomePreferences.parse(result['body']);
+      if (mounted && result['status'] == 200 && preferences != null) {
+        setState(() => _homePreferences = preferences);
+      }
+    } catch (_) {
+      // Defaults remain available for older servers.
+    }
+  }
+
+  Future<void> _customizeHome() async {
+    if (_homePreferencesBusy) return;
+    setState(() => _homePreferencesBusy = true);
+    try {
+      final preferences = await editHomePreferences(context, _homePreferences, _effectiveLanguage);
+      if (!mounted || preferences == null) return;
+      final result = await widget.transport.request('PUT', '/api/v1/profile/home-preferences',
+        session: widget.session, unlock: widget.unlock, body: jsonEncode(preferences.toJson()));
+      if (!mounted) return;
+      if (result['status'] != 204) throw StateError('Not saved');
+      setState(() => _homePreferences = preferences);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+        _accountLabel('Home preferences could not be saved.', 'Impossible d’enregistrer les préférences d’accueil.'))));
+    } finally {
+      if (mounted) setState(() => _homePreferencesBusy = false);
+    }
+  }
+
+  Future<void> _loadPersonalLanguage() async {
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/language',
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (!mounted || result['status'] != 200 || body is! Map) return;
+      final language = body['language'];
+      if (language is String && (language.isEmpty || _languages.containsKey(language))) {
+        setState(() { _personalLanguage = language; _profileLanguageReady = true; });
+      }
+    } catch (_) {
+      // The server default remains the fallback.
+    }
+  }
+
+  Future<void> _savePersonalLanguage(String language) async {
+    if (_savingPersonalLanguage) return;
+    setState(() { _savingPersonalLanguage = true; _personalLanguageMessage = null; });
+    try {
+      final result = await widget.transport.request('PUT', '/api/v1/profile/language',
+        body: jsonEncode({'language': language}), session: widget.session, unlock: widget.unlock);
+      if (!mounted) return;
+      setState(() {
+        if (result['status'] == 204) {
+          _personalLanguage = language;
+        } else {
+          _personalLanguageMessage = _accountLabel('Unable to save language. Unlock your profile again if needed.',
+            'Impossible d’enregistrer la langue. Déverrouillez à nouveau votre profil si nécessaire.');
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _personalLanguageMessage = _accountLabel('Server unavailable.', 'Serveur indisponible.'));
+    } finally {
+      if (mounted) setState(() => _savingPersonalLanguage = false);
+    }
+  }
+
+  Future<void> _loadPrivateAccess() async {
+    if (_privateBusy) return;
+    final generation = ++_privateGeneration;
+    Map<String, Object?>? access;
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/profile/private-access',
+        session: widget.session, unlock: widget.unlock);
+      final data = result['body'];
+      if (result['status'] == 200 && data is Map &&
+          data['profile_allowed'] is bool && data['can_manage'] is bool) {
+        access = Map<String, Object?>.from(data);
+      }
+    } catch (_) {
+      // Fail closed on missing authorization or connection.
+    }
+    if (!mounted || generation != _privateGeneration) return;
+    setState(() {
+      _privateAccess = access;
+      if (!_hasPrivate && _universe == 9) _universe = 0;
+    });
+  }
+
+  Future<void> _setPrivateProfile(String id, bool allowed) async {
+    if (_privateBusy || !_canManagePrivate) return;
+    ++_privateGeneration;
+    setState(() { _privateBusy = true; _privateError = null; });
+    try {
+      final result = await widget.transport.request('PUT',
+        '/api/v1/profiles/${Uri.encodeComponent(id)}/private-access',
+        session: widget.session, unlock: widget.unlock, body: jsonEncode({'allowed': allowed}));
+      if (!mounted) return;
+      if (result['status'] != 204) throw StateError('Grant not confirmed');
+    } catch (_) {
+      if (mounted) setState(() => _privateError = _accountLabel(
+        'Private permission could not be saved.', 'Impossible d’enregistrer cette autorisation privée.'));
+    } finally {
+      if (mounted) {
+        setState(() => _privateBusy = false);
+        await _loadPrivateAccess();
+      }
+    }
+  }
+
+  Widget _privateProfileSettings(ThemeData theme) {
+    final raw = _privateAccess?['profiles'];
+    final granted = raw is List ? raw.whereType<String>().toSet() : <String>{};
+    return Card(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ListTile(leading: const Icon(Icons.lock_outline),
+        title: Text(_accountLabel('Private space permissions', 'Autorisations de l’espace privé')),
+        subtitle: Text(_accountLabel('Only adult profiles with a PIN and without an age restriction can be authorized.',
+          'Seuls les profils adultes protégés par un PIN et sans restriction d’âge peuvent être autorisés.')),
+        trailing: IconButton(onPressed: _privateBusy ? null : _loadPrivateAccess, icon: const Icon(Icons.refresh))),
+      if (_privateBusy) const LinearProgressIndicator(),
+      for (final p in _ownProfiles)
+        if (p['id'] is String)
+          SwitchListTile(
+            title: Text(p['name']?.toString() ?? ''),
+            subtitle: p['pin_required'] != true || p['max_age'] != null
+              ? Text(_accountLabel('Not eligible: PIN and unrestricted age rating required.', 'Non éligible : PIN et absence de restriction d’âge requis.'))
+              : null,
+            value: granted.contains(p['id']),
+            onChanged: _privateBusy || !_canManagePrivate ||
+              p['pin_required'] != true || p['max_age'] != null ? null :
+                (value) => _setPrivateProfile(p['id'] as String, value),
+          ),
+      if (_privateError != null) Padding(padding: const EdgeInsets.all(12), child: Text(_privateError!)),
+    ]));
+  }
+
+  Future<void> _loadLibraryTypes() async {
+    if (_loadingLibraryTypes) return;
+    _loadingLibraryTypes = true;
+    Set<String>? types;
+    try {
+      final result = await widget.transport.request('GET', '/api/v1/libraries',
+        session: widget.session, unlock: widget.unlock);
+      final body = result['body'];
+      if (result['status'] == 200 && body is List) {
+        types = body.whereType<Map<Object?, Object?>>().where((row) => row['is_restricted'] != true)
+          .map((row) => row['media_type']).whereType<String>().toSet();
+      }
+    } catch (_) {
+      // Fail closed rather than showing a catalogue without a visible library.
+    } finally {
+      _loadingLibraryTypes = false;
+      if (mounted) {
+        setState(() {
+          _libraryTypes = types;
+          if ((_universe == 1 && !_hasMovies) || (_universe == 2 && !_hasSeries)) _universe = 0;
+        });
+      }
+    }
   }
 
   Future<void> _syncNativeBranding() async {
@@ -305,12 +556,15 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   void _selectUniverse(int index) {
+    if (index == 9 && !_hasPrivate) return;
     if (_globalSearch.text.isNotEmpty) _globalSearch.clear();
     if (_streamScroll.hasClients) _streamScroll.jumpTo(0);
     setState(() { _tab = 0; _universe = index; });
   }
 
-  String _universeLabel(int index) => _accountLabel(
+  String _universeLabel(int index) => index == 7 ? _accountLabel('My list', 'Ma liste')
+    : index == 8 ? _accountLabel('Favorites', 'Favoris')
+    : index == 9 ? _accountLabel('Private', 'Privé') : _accountLabel(
     _universes[index].$1,
     const ['Accueil', 'Films', 'Séries', 'Musique', 'Livres',
       'Comics et mangas', 'Livres audio'][index],
@@ -323,7 +577,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       return;
     }
     setState(() => _tab = value);
+    if (value == 0) _loadLibraryTypes();
     if (value == 1) {
+      _loadPrivateAccess();
       _loadOwnProfiles();
       if (_accountSection == 5) _loadOwnSessions();
     }
@@ -334,7 +590,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   // capabilities must further restrict this list, not expand permissions.
   Iterable<int> get _visibleUniverses => _appearance.universeOrder
       .map(ServerAppearance.universeKeys.indexOf)
-      .where((index) => index >= 0 && index <= 2);
+      .where((index) => index == 0 || (index == 1 && _hasMovies) || (index == 2 && _hasSeries));
 
   Widget _streaming(ThemeData theme, {required bool sidebar}) => Stack(
     children: [
@@ -344,7 +600,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         children: [
           if (!sidebar) ...[
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final index in _visibleUniverses)
+              for (final index in [..._visibleUniverses, if (_hasMovies || _hasSeries) ...[7, 8], if (_hasPrivate) 9])
                 ChoiceChip(label: Text(_universeLabel(index)),
                   selected: _universe == index,
                   onSelected: (_) => _selectUniverse(index)),
@@ -356,9 +612,32 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             builder: (context, value, _) {
               final query = value.text.trim();
               final searching = query.isNotEmpty;
-              final language = _appearance.string('default_language', 'en');
+              final language = _effectiveLanguage;
+              if (_universe == 9 && _hasPrivate) {
+                return PrivateUnlockPanel(
+                  key: ValueKey('private-${widget.profileId}'),
+                  transport: widget.transport, session: widget.session,
+                  unlock: widget.unlock, language: language,
+                );
+              }
+              if (!_hasMovies && !_hasSeries) {
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (_loadingLibraryTypes) const LinearProgressIndicator(),
+                  Text(_accountLabel('No accessible movie or series library.', 'Aucune bibliothèque de films ou de séries accessible.')),
+                  TextButton(onPressed: () => _openArea(5), child: Text(_accountLabel('Libraries', 'Bibliothèques'))),
+                  TextButton(onPressed: _loadLibraryTypes, child: Text(_accountLabel('Refresh', 'Actualiser'))),
+                ]);
+              }
               // Only use the existing movie and series discovery capabilities.
               // Never infer access to other media or private libraries.
+              if (!searching && (_universe == 7 || _universe == 8)) {
+                return PersonalizedHomePanel(
+                  key: ValueKey('personal-$_universe-$language'),
+                  transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                  language: language, onLibraries: () => _openArea(5),
+                  onlySection: _universe == 7 ? 'watchlist' : 'favorites',
+                  motionDuration: _appearance.motionDuration(false));
+              }
               if (searching || _universe == 0) {
                 final mode = searching ? 'search' : 'home';
                 return Column(
@@ -368,11 +647,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       Text(_accountLabel('Search results', 'Résultats de recherche'),
                         style: theme.textTheme.headlineSmall),
                       const SizedBox(height: MediaDesign.space3),
-                      Text(_accountLabel('Movies and series', 'Films et séries'),
+                      Text(_hasMovies && _hasSeries ? _accountLabel('Movies and series', 'Films et séries') : _hasMovies ? _accountLabel('Movies', 'Films') : _accountLabel('Series', 'Séries'),
                         style: theme.textTheme.bodyMedium),
                       const SizedBox(height: MediaDesign.space6),
                     ],
-                    DiscoveryPanel(
+                    if (_hasMovies) DiscoveryPanel(
                       key: ValueKey('$mode-movie-$language'),
                       transport: widget.transport,
                       session: widget.session,
@@ -383,8 +662,12 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                       showHero: !searching && _appearance.flag('show_hero', true),
                       afterHero: searching ? null : PersonalizedHomePanel(
                         transport: widget.transport, session: widget.session, unlock: widget.unlock,
-                        language: language, onLibraries: () => _openArea(5)),
+                        language: language, onLibraries: () => _openArea(5),
+                        preferences: _homePreferences, onCustomize: _homePreferencesBusy ? null : _customizeHome,
+                        motionDuration: _appearance.motionDuration(false)),
                       heroHeight: _appearance.string('hero_height', 'medium'),
+                      autoplayHero: _homePreferences.autoplayHero,
+                      motionDuration: _appearance.motionDuration(false),
                       homeShelf: !searching,
                       groupedSearch: searching,
                       sectionTitle: searching
@@ -392,8 +675,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         : _accountLabel('Popular movies', 'Films populaires'),
                       onViewAll: searching ? null : () => _selectUniverse(1),
                     ),
-                    const SizedBox(height: MediaDesign.space6),
-                    DiscoveryPanel(
+                    if (!_hasMovies && !searching) PersonalizedHomePanel(
+                      transport: widget.transport, session: widget.session, unlock: widget.unlock,
+                      language: language, onLibraries: () => _openArea(5),
+                        preferences: _homePreferences, onCustomize: _homePreferencesBusy ? null : _customizeHome,
+                        motionDuration: _appearance.motionDuration(false)),
+                    if (_hasMovies && _hasSeries) const SizedBox(height: MediaDesign.space6),
+                    if (_hasSeries) DiscoveryPanel(
                       key: ValueKey('$mode-series-$language'),
                       transport: widget.transport,
                       session: widget.session,
@@ -483,6 +771,11 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         for (final index in _visibleUniverses)
           entry(_universeLabel(index), _universes[index].$2,
             _tab == 0 && _universe == index, () => _selectUniverse(index)),
+        if (_hasMovies || _hasSeries) ...[
+          entry(_universeLabel(7), Icons.bookmark_border, _tab == 0 && _universe == 7, () => _selectUniverse(7)),
+          entry(_universeLabel(8), Icons.favorite_border, _tab == 0 && _universe == 8, () => _selectUniverse(8)),
+        ],
+        if (_hasPrivate) entry(_universeLabel(9), Icons.lock_outline, _tab == 0 && _universe == 9, () => _selectUniverse(9)),
         entry(_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined,
           _tab == 5, () => _openArea(5)),
       ])),
@@ -952,7 +1245,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   String _accountLabel(String en, String fr) =>
-      _appearance.string('default_language', 'en') == 'fr' ? fr : en;
+      _effectiveLanguage == 'fr' ? fr : en;
 
   Widget _account(ThemeData theme) {
     final sections = [
@@ -980,6 +1273,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         icon: const Icon(Icons.person_add_outlined), label: Text(_accountLabel('Add profile', 'Ajouter un profil')),
       )),
       if (_profilesError != null) Text(_profilesError!),
+      if (_canManagePrivate) _privateProfileSettings(theme),
       for (final profile in _ownProfiles)
         Card(child: ListTile(
           leading: CircleAvatar(
@@ -1025,11 +1319,29 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
         ListTile(leading: const Icon(Icons.language),
           title: Text(_accountLabel('Server default language', 'Langue par défaut du serveur')),
           subtitle: Text(_languages[_appearance.string('default_language', 'en')] ?? 'English')),
-        unavailable(_accountLabel('Personal language', 'Langue personnelle'), pending, Icons.translate),
+        ListTile(leading: const Icon(Icons.translate),
+          title: Text(_accountLabel('Personal language', 'Langue personnelle')),
+          subtitle: DropdownButton<String>(
+            value: _personalLanguage,
+            isExpanded: true,
+            items: [
+              DropdownMenuItem(value: '', child: Text(_accountLabel('Use server default', 'Utiliser la langue du serveur'))),
+              for (final entry in _languages.entries)
+                DropdownMenuItem(value: entry.key, child: Text(entry.value)),
+            ],
+            onChanged: !_profileLanguageReady || _savingPersonalLanguage ? null : (value) {
+              if (value != null) _savePersonalLanguage(value);
+            },
+          )),
+        if (_personalLanguageMessage != null) Text(_personalLanguageMessage!),
         unavailable(_accountLabel('Personal appearance', 'Apparence personnelle'), pending, Icons.palette_outlined),
-        unavailable(_accountLabel('Home sections', 'Sections de l’accueil'), pending, Icons.dashboard_outlined),
-        unavailable(_accountLabel('Watchlist', 'Liste à regarder'), pending, Icons.bookmark_border),
-        unavailable(_accountLabel('Favorites', 'Favoris'), pending, Icons.favorite_border),
+        ListTile(leading: const Icon(Icons.dashboard_outlined),
+          title: Text(_accountLabel('Home sections', 'Sections de l’accueil')),
+          onTap: _homePreferencesBusy ? null : _customizeHome),
+        ListTile(leading: const Icon(Icons.bookmark_border),
+          title: Text(_accountLabel('Watchlist', 'Liste à regarder')), onTap: () => _selectUniverse(7)),
+        ListTile(leading: const Icon(Icons.favorite_border),
+          title: Text(_accountLabel('Favorites', 'Favoris')), onTap: () => _selectUniverse(8)),
       ]),
       4 => Column(children: [
         unavailable(_accountLabel('Audio language', 'Langue audio'), pending, Icons.audiotrack),
@@ -1305,6 +1617,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       Card(child: ListTile(leading: const Icon(Icons.lock_outline),
         title: Text(_accountLabel('Library permissions', 'Autorisations des bibliothèques')),
         subtitle: Text(pending), enabled: false)),
+      if (id is String) Card(child: PrivateAccountGrant(key: ValueKey(id),
+        transport: widget.transport, session: widget.session, unlock: widget.unlock,
+        accountId: id, language: _effectiveLanguage, onChanged: _loadPrivateAccess)),
       const SizedBox(height: MediaDesign.space6),
       Row(children: [
         Expanded(child: Text(_accountLabel('Devices linked to this account', 'Appareils liés à ce compte'),
@@ -1344,9 +1659,13 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       (_accountLabel('External integrations', 'Intégrations'), Icons.extension_outlined),
       (_accountLabel('About', 'À propos'), Icons.info_outline),
       (_accountLabel('Libraries', 'Bibliothèques'), Icons.video_library_outlined),
+      (_accountLabel('Downloads', 'Téléchargements'), Icons.download_outlined),
     ];
     Widget content;
-    if (_adminSection == 8) {
+    if (_adminSection == 9) {
+      content = DownloadSettings(transport: widget.transport, session: widget.session,
+        unlock: widget.unlock, language: _effectiveLanguage);
+    } else if (_adminSection == 8) {
       content = LibrariesPanel(
         key: const ValueKey('admin-libraries'),
         transport: widget.transport, session: widget.session, unlock: widget.unlock,
@@ -1397,6 +1716,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
           for (final provider in const [
             ('tmdb', 'TMDB', 'Movies and TV shows'),
             ('fanart', 'Fanart.tv', 'Artwork and logos'),
+            ('stashdb', 'StashDB', 'Private metadata · connection test only'),
           ])
             ProviderCredentialCard(
               key: ValueKey(provider.$1),
@@ -1650,7 +1970,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                   padding: const EdgeInsets.only(right: MediaDesign.space5),
                   child: Text(_appearance.name, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)))),
-              if (_tab == 0) ...[
+              if (_tab == 0 && _universe != 9) ...[
                 if (!narrow) const SizedBox(width: MediaDesign.space5),
                 Expanded(flex: 4, child: Align(alignment: Alignment.centerRight,
                   child: ConstrainedBox(
@@ -1661,8 +1981,9 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
                         maxLength: 100,
                         textInputAction: TextInputAction.search,
                         decoration: InputDecoration(
-                          hintText: _appearance.string('default_language', 'en') == 'fr'
-                            ? 'Rechercher films et séries…' : 'Search movies and series…',
+                          hintText: _hasMovies && _hasSeries ? _accountLabel('Search movies and series…', 'Rechercher films et séries…')
+                            : _hasSeries ? _accountLabel('Search series…', 'Rechercher des séries…')
+                            : _accountLabel('Search movies…', 'Rechercher des films…'),
                           prefixIcon: const Icon(Icons.search, size: 20),
                           counterText: '',
                           suffixIcon: ValueListenableBuilder<TextEditingValue>(

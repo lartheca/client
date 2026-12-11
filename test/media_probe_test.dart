@@ -43,9 +43,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.calls, 1);
     expect(find.text('Vidéo · H264 · 1920 × 1080'), findsOneWidget);
-    expect(find.text('Audio · AAC · 2 canaux · fra'), findsOneWidget);
+    expect(find.text('Audio · AAC · 2 canaux · Français'), findsOneWidget);
     expect(find.text('1.00 Gio'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact probe automatically displays verified technical badges', (tester) async {
+    final transport = _ProbeTransport(200);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(
+      body: MediaProbe(transport: transport, session: 'test-session', unlock: 'test-unlock',
+        itemId: 'item-1', language: 'fr', autoLoad: true, compact: true),
+    )));
+    await tester.pumpAndSettle();
+    expect(transport.calls, 1);
+    expect(find.text('Full HD'), findsOneWidget);
+    expect(find.text('MKV'), findsOneWidget);
+    expect(find.text('Français'), findsOneWidget);
+    expect(find.text('HDR'), findsNothing);
+    expect(find.text('Dolby Vision'), findsNothing);
+    await tester.tap(find.text('Afficher les pistes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Audio · AAC · 2 canaux · Français'), findsOneWidget);
+    expect(transport.calls, 1);
   });
 
   testWidgets('denied probe never shows invented media details', (tester) async {

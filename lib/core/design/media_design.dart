@@ -13,6 +13,7 @@ abstract final class MediaDesign {
   static const desktop = 760.0;
   static const controlHeight = 44.0;
   static const posterWidth = 136.0;
+  static double adaptivePosterWidth(double width) => (width / 6.5).clamp(112.0, 204.0).toDouble();
   static const posterRatio = 2 / 3;
   static const albumRatio = 1.0;
   static const episodeRatio = 16 / 9;
@@ -181,13 +182,7 @@ class MediaSettingsLayout extends StatelessWidget {
             Text(sections[selected].$1, style: theme.textTheme.headlineSmall),
             const SizedBox(height: MediaDesign.space6),
           ],
-          Align(
-            alignment: Alignment.topLeft,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1120),
-              child: SizedBox(width: double.infinity, child: content),
-            ),
-          ),
+          SizedBox(width: double.infinity, child: content),
         ],
       );
       if (!wide) return panel;
@@ -225,5 +220,40 @@ class MediaSettingsLayout extends StatelessWidget {
         Expanded(child: panel),
       ]);
     });
+  }
+}
+
+
+/// Scale only the artwork, so hover never shifts neighbouring cards.
+class MediaPosterHover extends StatefulWidget {
+  const MediaPosterHover({super.key, required this.child, this.overlay, this.duration});
+  final Widget child;
+  final Widget? overlay;
+  final Duration? duration;
+
+  @override
+  State<MediaPosterHover> createState() => _MediaPosterHoverState();
+}
+
+class _MediaPosterHoverState extends State<MediaPosterHover> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context) ? Duration.zero
+      : widget.duration ?? MediaDesign.motion(context);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: ClipRRect(
+        borderRadius: MediaDesign.panelCorners(Theme.of(context)),
+        child: Stack(fit: StackFit.expand, children: [
+          AnimatedScale(scale: _hovered && duration != Duration.zero ? 1.045 : 1,
+            duration: duration, curve: Curves.easeOutCubic, child: widget.child),
+          if (widget.overlay != null)
+            Positioned(top: 4, right: 4, child: widget.overlay!),
+        ]),
+      ),
+    );
   }
 }
