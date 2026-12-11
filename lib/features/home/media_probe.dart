@@ -80,7 +80,7 @@ class _MediaProbeState extends State<MediaProbe> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final probe = _probe;
-    final streams = (probe?['streams'] as List?)?.whereType<Map>().toList() ?? [];
+    final streams = (probe?['streams'] as List?)?.whereType<Map<Object?, Object?>>().toList() ?? [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
