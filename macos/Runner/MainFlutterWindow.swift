@@ -393,7 +393,8 @@ class MainFlutterWindow: NSWindow {
             let dur = args["durationMs"] as? NSNumber,
             let rate = args["rate"] as? NSNumber,
             let playing = args["playing"] as? Bool,
-            let seekable = args["seekable"] as? Bool else { result(false); return }
+            let seekable = args["seekable"] as? Bool,
+            let absoluteSeekable = args["absoluteSeekable"] as? Bool else { result(false); return }
       let position = pos.doubleValue / 1000
       let duration = dur.doubleValue / 1000
       let speed = rate.doubleValue
@@ -404,14 +405,15 @@ class MainFlutterWindow: NSWindow {
         MPNowPlayingInfoPropertyElapsedPlaybackTime: duration > 0 ? min(position, duration) : position,
         MPNowPlayingInfoPropertyPlaybackRate: playing ? speed : 0.0,
         MPNowPlayingInfoPropertyDefaultPlaybackRate: speed,
-        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue
+        MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+        MPNowPlayingInfoPropertyExcludeFromSuggestions: true
       ]
       if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
       let center = MPNowPlayingInfoCenter.default()
       center.nowPlayingInfo = info
       center.playbackState = playing ? .playing : .paused
       let commands = MPRemoteCommandCenter.shared()
-      commands.changePlaybackPositionCommand.isEnabled = seekable
+      commands.changePlaybackPositionCommand.isEnabled = absoluteSeekable
       commands.skipBackwardCommand.isEnabled = seekable
       commands.skipForwardCommand.isEnabled = seekable
       result(nil)
