@@ -7,7 +7,6 @@ import '../../core/appearance/server_appearance.dart';
 import '../../core/appearance/appearance_assets.dart';
 
 import '../../core/api/native_transport.dart';
-import '../../core/integrations/discord_profile_presence.dart';
 import 'theme_studio.dart';
 import 'profile_avatars.dart';
 import 'create_profile_dialog.dart';
@@ -49,7 +48,6 @@ class NativeHomeScreen extends StatefulWidget {
 
 class _NativeHomeScreenState extends State<NativeHomeScreen> {
   ServerAppearance _appearance = ServerAppearance.defaults();
-  late DiscordProfilePresence _discord;
   late final _assets = AppearanceAssets(widget.transport, widget.session);
   Uint8List? _logo;
   Uint8List? _background;
@@ -110,7 +108,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _discord = DiscordProfilePresence(widget.transport);
     _streamScroll.addListener(_onStreamScroll);
     _globalSearch.addListener(_onSearchChanged);
     _loadDevices();
@@ -120,17 +117,7 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   }
 
   @override
-  void didUpdateWidget(covariant NativeHomeScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.profileId != widget.profileId || oldWidget.session != widget.session || oldWidget.unlock != widget.unlock) {
-      _discord.dispose();
-      _discord = DiscordProfilePresence(widget.transport);
-    }
-  }
-
-  @override
   void dispose() {
-    _discord.dispose();
     _appearanceTimer?.cancel();
     _streamScroll.dispose();
     _globalSearch.removeListener(_onSearchChanged);
@@ -961,50 +948,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
   String _accountLabel(String en, String fr) =>
       _appearance.string('default_language', 'en') == 'fr' ? fr : en;
 
-  Widget _discordPreferences() => AnimatedBuilder(
-    animation: _discord,
-    builder: (context, _) {
-      final rpc = _discord;
-      final french = _appearance.string('default_language', 'en') == 'fr';
-      void configure({bool? enabled, bool? title, bool? progress}) => rpc.configure(
-        enabled: enabled ?? rpc.enabled, shareTitle: title ?? rpc.shareTitle,
-        shareProgress: progress ?? rpc.shareProgress, french: french);
-      final status = switch (rpc.diagnostic) {
-        'ready' => _accountLabel('Connected to Discord', 'Connecté à Discord'),
-        'connecting' => _accountLabel('Connecting…', 'Connexion…'),
-        'permission_denied' => _accountLabel('Local socket access denied by macOS.', 'Accès au socket local refusé par macOS.'),
-        'socket_not_found' => _accountLabel('Discord IPC socket not found.', 'Socket IPC Discord introuvable.'),
-        'connection_refused' => _accountLabel('Discord socket refused the connection.', 'Le socket Discord refuse la connexion.'),
-        'invalid_socket_address' => _accountLabel('Invalid local socket address.', 'Adresse du socket local invalide.'),
-        'socket_timeout' => _accountLabel('Discord socket connection timed out.', 'Délai de connexion au socket Discord dépassé.'),
-        'handshake_failed' => _accountLabel('Discord handshake failed.', 'Connexion initiale Discord échouée.'),
-        'disabled' => _accountLabel('Disabled', 'Désactivé'),
-        'private' => _accountLabel('Private media: activity hidden.', 'Média privé : activité masquée.'),
-        _ => _accountLabel('Discord unavailable', 'Discord indisponible')+' ('+rpc.diagnostic+')',
-      };
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const ListTile(leading: Icon(Icons.extension_outlined), title: Text('Discord Rich Presence')),
-        SwitchListTile(value: rpc.enabled, title: Text(_accountLabel('Share app activity', 'Partager mon activité sur l’application')),
-          subtitle: Text(_accountLabel('Applies to this unlocked profile until sign-out or closing the app.',
-            'Pour ce profil déverrouillé, jusqu’à sa fermeture ou déconnexion.')),
-          onChanged: rpc.supported ? (value) => configure(enabled: value) : null),
-        SwitchListTile(value: rpc.shareTitle, title: Text(_accountLabel('Show media titles', 'Afficher les titres des contenus')),
-          onChanged: rpc.enabled ? (value) => configure(title: value) : null),
-        SwitchListTile(value: rpc.shareProgress, title: Text(_accountLabel('Show playback progress', 'Afficher la progression')),
-          onChanged: rpc.enabled ? (value) => configure(progress: value) : null),
-        ListTile(leading: Icon(rpc.connected ? Icons.check_circle_outline : Icons.info_outline),
-          title: Text(status), subtitle: Text(_accountLabel('Activity may be visible to others. Restricted media are never published.',
-            'Votre activité peut être visible par d’autres personnes. Les médias sensibles ne sont jamais publiés.'))),
-        if (rpc.enabled && rpc.diagnostic == 'permission_denied')
-          Padding(padding: const EdgeInsets.all(12), child: Text(_accountLabel(
-            'Automatic retries are paused. macOS denied the local IPC connection. A compatible local Discord integration is required.',
-            'Les tentatives automatiques sont suspendues. macOS refuse la connexion IPC locale. Une intégration Discord locale compatible est nécessaire.'))),
-        if (rpc.enabled) Align(alignment: Alignment.centerLeft, child: OutlinedButton.icon(
-          onPressed: rpc.retry, icon: const Icon(Icons.refresh), label: Text(_accountLabel('Retry connection', 'Réessayer la connexion')))),
-      ]);
-    },
-  );
-
   Widget _account(ThemeData theme) {
     final sections = [
       (_accountLabel('Profile', 'Profil'), Icons.person_outline),
@@ -1014,7 +957,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       (_accountLabel('Playback', 'Lecture'), Icons.play_circle_outline),
       (_accountLabel('Devices', 'Appareils'), Icons.devices_outlined),
       (_accountLabel('Notifications', 'Notifications'), Icons.notifications_outlined),
-      (_accountLabel('Integrations', 'Intégrations'), Icons.extension_outlined),
     ];
     Widget unavailable(String title, String subtitle, IconData icon) =>
         ListTile(leading: Icon(icon), title: Text(title), subtitle: Text(subtitle),
@@ -1093,7 +1035,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
       ]),
       5 => _personalDevices(),
       6 => _notificationPreferences(theme),
-      7 => _discordPreferences(),
       _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(MediaDesign.space6),
           child: Row(children: [
@@ -1674,7 +1615,6 @@ class _NativeHomeScreenState extends State<NativeHomeScreen> {
             padding: EdgeInsets.all(MediaDesign.pageInset(MediaQuery.sizeOf(context).width)),
             children: [LibrariesPanel(
               key: const ValueKey('profile-libraries'),
-              discordPresence: _discord,
               transport: widget.transport, session: widget.session, unlock: widget.unlock,
               language: _appearance.string('default_language', 'en'),
             )],
