@@ -1,4 +1,6 @@
 import Cocoa
+import AVKit
+import AVFoundation
 import CryptoKit
 import AppIntents
 import UniformTypeIdentifiers
@@ -11,6 +13,8 @@ private final class NativeTransport: @unchecked Sendable {
   typealias Connect = @convention(c) (UnsafePointer<CChar>, UnsafePointer<UInt8>) -> OpaquePointer?
   typealias Request = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias UploadChunk = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<UInt8>, UInt, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias PlaybackStart = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+  typealias PlaybackStop = @convention(c) (OpaquePointer) -> Void
   typealias Redeem = @convention(c) (OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
   typealias Locator = @convention(c) (OpaquePointer) -> UnsafeMutablePointer<CChar>?
   typealias Disconnect = @convention(c) (OpaquePointer) -> Void
@@ -162,6 +166,30 @@ private final class NativeTransport: @unchecked Sendable {
     case "disconnect":
       try close()
       return nil
+    case "playbackStart":
+      guard let handle, let item = args["item"] as? String,
+            let options = args["options"] as? String,
+            let session = args["session"] as? String,
+            let unlock = args["unlock"] as? String,
+            [item, options, session, unlock].allSatisfy({ !$0.utf8.contains(0) }),
+            options.utf8.count <= 8192 else { throw Failure.arguments }
+      let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+      let start = try symbol("lartheca_playback_start", as: PlaybackStart.self)
+      let free = try symbol("lartheca_free", as: Free.self)
+      let response = item.withCString { i in options.withCString { o in
+        session.withCString { s in unlock.withCString { u in
+          nonce.withCString { n in start(handle, i, o, s, u, n) }
+        } }
+      } }
+      guard let response else { throw Failure.connection }
+      defer { free(response) }
+      return try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8))
+    case "playbackStop":
+      if let handle {
+        let stop = try symbol("lartheca_playback_stop", as: PlaybackStop.self)
+        stop(handle)
+      }
+      return nil
     case "uploadChunk":
       guard let handle, let path = args["path"] as? String,
             let body = args["body"] as? FlutterStandardTypedData,
@@ -216,11 +244,14 @@ private final class NativeTransport: @unchecked Sendable {
 
   func invoke(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let method = call.method
-    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget", "uploadChunk"].contains(method) else {
+    perform(method, args: call.arguments as? [String: Any] ?? [:], result: result)
+  }
+
+  func perform(_ method: String, args: [String: Any], result: @escaping FlutterResult) {
+    guard ["connect", "disconnect", "request", "redeem", "restore", "remember", "clearSession", "forget", "uploadChunk", "playbackStart", "playbackStop"].contains(method) else {
       result(FlutterMethodNotImplemented)
       return
     }
-    let args = call.arguments as? [String: Any] ?? [:]
     queue.async {
       let value: Any?
       do {
@@ -270,10 +301,80 @@ struct LarthecaShortcuts: AppShortcutsProvider {
   }
 }
 
+// The sheet holds the foreground playback lifecycle. Closing it immediately
+// stops local decoding and then revokes the remote playback grant.
+private final class PlaybackSheet: NSObject {
+  let panel: NSPanel
+  private let player: AVPlayer
+  private let playerView = AVPlayerView()
+  private let statusLabel = NSTextField(labelWithString: "")
+  private var observation: NSKeyValueObservation?
+  private var onClose: (() -> Void)?
+
+  init(url: URL, title: String, mode: String, closeLabel: String,
+       failureLabel: String, onClose: @escaping () -> Void) {
+    player = AVPlayer(url: url)
+    panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    self.onClose = onClose
+    super.init()
+    panel.title = title
+    panel.minSize = NSSize(width: 420, height: 300)
+    playerView.player = player
+    playerView.controlsStyle = .floating
+    playerView.showsFullScreenToggleButton = true
+    playerView.allowsPictureInPicturePlayback = false
+    playerView.translatesAutoresizingMaskIntoConstraints = false
+    let close = NSButton(title: closeLabel, target: self, action: #selector(finish))
+    close.keyEquivalent = "\u{1b}"
+    close.translatesAutoresizingMaskIntoConstraints = false
+    statusLabel.stringValue = mode
+    statusLabel.lineBreakMode = .byTruncatingTail
+    statusLabel.translatesAutoresizingMaskIntoConstraints = false
+    let root = NSView()
+    root.addSubview(playerView)
+    root.addSubview(statusLabel)
+    root.addSubview(close)
+    panel.contentView = root
+    NSLayoutConstraint.activate([
+      playerView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      playerView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      playerView.topAnchor.constraint(equalTo: root.topAnchor),
+      playerView.bottomAnchor.constraint(equalTo: close.topAnchor, constant: -12),
+      statusLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+      statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -12),
+      statusLabel.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+      close.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+      close.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+    ])
+    observation = player.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+      if item.status == .failed {
+        DispatchQueue.main.async {
+          self?.statusLabel.stringValue = failureLabel
+        }
+      }
+    }
+  }
+
+  func play() { player.play() }
+
+  @objc func finish() {
+    guard let callback = onClose else { return }
+    onClose = nil
+    observation = nil
+    player.pause()
+    player.replaceCurrentItem(with: nil)
+    playerView.player = nil
+    callback()
+  }
+}
+
 class MainFlutterWindow: NSWindow {
   private let transport = NativeTransport()
   private var originalIcon: NSImage?
   private var brandingName = "Lartheca"
+  private var playbackSheet: PlaybackSheet?
+  private var playbackStarting = false
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -290,6 +391,9 @@ class MainFlutterWindow: NSWindow {
       if call.method == "applyBranding" {
         guard let self else { result(nil); return }
         self.applyBranding(call, result: result)
+      } else if call.method == "playMedia" {
+        guard let self else { result(nil); return }
+        self.playMedia(call, result: result)
       } else if call.method == "pickMediaFile" {
         guard let self else { result(nil); return }
         self.pickMediaFile(result: result)
@@ -309,6 +413,53 @@ class MainFlutterWindow: NSWindow {
 
     originalIcon = NSApp.applicationIconImage
     super.awakeFromNib()
+  }
+
+  private func playMedia(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard !playbackStarting, playbackSheet == nil,
+          let args = call.arguments as? [String: Any] else {
+      result(FlutterError(code: "PLAYBACK_BUSY", message: "Playback already open.", details: nil))
+      return
+    }
+    playbackStarting = true
+    transport.perform("playbackStart", args: args) { [weak self] response in
+      guard let self else { result(nil); return }
+      self.playbackStarting = false
+      guard let map = response as? [String: Any], map["status"] as? Int == 201 else {
+        result(response)
+        return
+      }
+      guard let body = map["body"] as? [String: Any],
+            let raw = body["url"] as? String, let url = URL(string: raw),
+            url.scheme == "http", url.host == "127.0.0.1",
+            let mode = body["mode"] as? String else {
+        self.transport.perform("playbackStop", args: [:]) { _ in
+          result(FlutterError(code: "PLAYBACK_INVALID", message: "Invalid playback grant.", details: nil))
+        }
+        return
+      }
+      let fr = args["language"] as? String == "fr"
+      let label: String
+      switch mode {
+      case "direct_play": label = "Direct Play"
+      case "direct_stream": label = "Direct Stream"
+      default: label = fr ? "HLS · Transcodage" : "HLS · Transcoding"
+      }
+      let sheet = PlaybackSheet(url: url, title: args["title"] as? String ?? "Lartheca",
+        mode: label, closeLabel: fr ? "Fermer" : "Close",
+        failureLabel: fr ? "Lecture interrompue. Vérifiez le serveur ou choisissez un autre mode."
+          : "Playback interrupted. Check the server or choose another mode.") { [weak self] in
+          guard let self, let active = self.playbackSheet else { result(nil); return }
+          self.endSheet(active.panel)
+          self.playbackSheet = nil
+          self.transport.perform("playbackStop", args: [:]) { _ in
+            result(["status": 200, "body": ["mode": mode]])
+          }
+        }
+      self.playbackSheet = sheet
+      self.beginSheet(sheet.panel) { [weak sheet] _ in sheet?.finish() }
+      sheet.play()
+    }
   }
 
   private func applyBranding(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
